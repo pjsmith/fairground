@@ -405,3 +405,63 @@ button:hover {
 .log-time {
   color: var(--muted);
 }
+
+.dev-map-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.dev-map-header h3 {
+  margin: 0;
+}
+
+.dev-coords {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--accent);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.15rem 0.45rem;
+  white-space: nowrap;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tile-link:hover {
+  text-decoration: underline;
+  outline: 1px solid var(--accent);
+}
+
+.tile-highlight {
+  background: #fde047;
+  color: #0f1117 !important;
+  outline: 2px solid #facc15;
+  border-radius: 2px;
+  font-weight: 800;
+}
+
+.dev-id-link {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dev-id-link:hover {
+  color: var(--text);
+}
+
+.dev-row-highlight,
+.dev-table tr:target {
+  background: rgba(56, 189, 248, 0.16);
+  outline: 1px solid var(--accent);
+}

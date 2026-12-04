@@ -41,43 +41,185 @@
         (catch IllegalArgumentException _
           (edn/read-string trimmed))))))
 
+(def ^:private known-dev-attributes
+  [:fairground/hp
+   :fairground/max-hp
+   :fairground/attack
+   :fairground/speed
+   :fairground/energy
+   :fairground/pos
+   :fairground/vision-radius
+   :fairground/alive?
+   :fairground/blocks?
+   :fairground/blind?
+   :fairground/invisible?
+   :fairground/see-invisible?
+   :fairground/detect-traps?
+   :fairground/known-item-kinds
+   :item/identified?
+   :item/buc
+   :item/buc-known?
+   :item/true-kind
+   :item/true-name
+   :item/unidentified-name])
+
+(defn- entity-dom-id
+  [eid]
+  (str "dev-entity-" (str/replace (str eid) #"[^a-zA-Z0-9_-]" "_")))
+
+(defn- map-cell-dom-id
+  [[x y]]
+  (str "dev-map-cell-" x "-" y))
+
+(def ^:private dev-tools-js
+  "if (!window.__fgDevToolsBound) {
+     window.__fgDevToolsBound = true;
+     const clearHighlights = () => {
+       document.querySelectorAll('.tile-highlight').forEach((el) => el.classList.remove('tile-highlight'));
+       document.querySelectorAll('.dev-row-highlight').forEach((el) => el.classList.remove('dev-row-highlight'));
+     };
+     const selectEntityInEditor = (eid) => {
+       const sel = document.getElementById('dev-edit-entity');
+       if (sel && eid) {
+         sel.value = eid;
+       }
+     };
+     document.addEventListener('mouseover', (e) => {
+       const cell = e.target.closest('#dev-tools-panel [data-pos]');
+       if (!cell) return;
+       const readout = document.getElementById('dev-map-coords');
+       if (readout) {
+         readout.textContent = cell.title || ('[' + cell.dataset.x + ', ' + cell.dataset.y + ']');
+       }
+     });
+     document.addEventListener('mouseleave', (e) => {
+       if (e.target && e.target.matches && e.target.matches('#dev-tools-panel .dungeon-grid')) {
+         const readout = document.getElementById('dev-map-coords');
+         const active = document.querySelector('#dev-tools-panel .tile-highlight');
+         if (readout) {
+           readout.textContent = active ? active.title : 'Hover map for coords';
+         }
+       }
+     }, true);
+     document.addEventListener('click', (e) => {
+       const idLink = e.target.closest('#dev-tools-panel .dev-id-link');
+       if (idLink) {
+         e.preventDefault();
+         clearHighlights();
+         const row = idLink.closest('tr');
+         if (row) row.classList.add('dev-row-highlight');
+         selectEntityInEditor(idLink.dataset.entityId);
+         const pos = idLink.dataset.highlightPos;
+         if (pos) {
+           const [x, y] = pos.split(',');
+           const cell = document.getElementById('dev-map-cell-' + x + '-' + y);
+           if (cell) {
+             cell.classList.add('tile-highlight');
+             cell.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+             const readout = document.getElementById('dev-map-coords');
+             if (readout) readout.textContent = cell.title;
+           }
+         }
+         return;
+       }
+       const tileLink = e.target.closest('#dev-tools-panel .tile-link');
+       if (tileLink) {
+         e.preventDefault();
+         clearHighlights();
+         tileLink.classList.add('tile-highlight');
+         const eid = tileLink.dataset.entityId;
+         selectEntityInEditor(eid);
+         const href = tileLink.getAttribute('href');
+         const targetId = href && href.startsWith('#') ? href.slice(1) : null;
+         const row = targetId ? document.getElementById(targetId) : null;
+         if (row) {
+           row.classList.add('dev-row-highlight');
+           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+         }
+       }
+     });
+   }")
+
 (defn- omniscient-tile-cell
-  [tile ents]
+  [[x y] tile ents]
   (let [player (first (filter :fairground/player? ents))
         npc (first (filter #(= :npc (:fairground/kind %)) ents))
         item (first (filter #(= :item (:fairground/kind %)) ents))
-        trap (:tile/trap tile)]
+        trap (:tile/trap tile)
+        prefix (str "[" x ", " y "] ")
+        base-attrs {:id (map-cell-dom-id [x y])
+                    :data-x x
+                    :data-y y
+                    :data-pos (str x "," y)}]
     (cond
-      player [:span.tile.tile-player {:title (str "Player: " (:fairground/name player)
-                                                  " HP " (:fairground/hp player))} "@"]
-      npc (let [ch (str (Character/toUpperCase ^char (first (or (:fairground/name npc) "M"))))]
-            [:span.tile.tile-npc {:title (str (:fairground/name npc)
-                                              (when (:fairground/invisible? npc) " [INVISIBLE]")
-                                              " HP " (:fairground/hp npc)
-                                              " Spd " (:fairground/speed npc))}
-             ch])
-      item [:span.tile.tile-item {:title (str (or (:item/true-name item) (:item/true-kind item))
-                                              " (" (:item/unidentified-name item) ", "
-                                              (name (or (:item/buc item) :uncursed)) ")")} "!"]
-      trap [:span.tile.tile-stairs {:title (str "Trap: " (:trap/type trap)
-                                                (when (:trap/hidden? trap) " [hidden]"))} "^"]
+      player
+      (let [eid (:fairground/id player)]
+        [:a.tile.tile-link.tile-player
+         (assoc base-attrs
+                :href (str "#" (entity-dom-id eid))
+                :data-entity-id (str eid)
+                :title (str prefix "Player: " (:fairground/name player)
+                            " HP " (:fairground/hp player)))
+         "@"])
+
+      npc
+      (let [eid (:fairground/id npc)
+            ch (str (Character/toUpperCase ^char (first (or (:fairground/name npc) "M"))))]
+        [:a.tile.tile-link.tile-npc
+         (assoc base-attrs
+                :href (str "#" (entity-dom-id eid))
+                :data-entity-id (str eid)
+                :title (str prefix (:fairground/name npc)
+                            (when (:fairground/invisible? npc) " [INVISIBLE]")
+                            " HP " (:fairground/hp npc)
+                            " Spd " (:fairground/speed npc)))
+         ch])
+
+      item
+      (let [eid (:fairground/id item)]
+        [:a.tile.tile-link.tile-item
+         (assoc base-attrs
+                :href (str "#" (entity-dom-id eid))
+                :data-entity-id (str eid)
+                :title (str prefix (or (:item/true-name item) (:item/true-kind item))
+                            " (" (:item/unidentified-name item) ", "
+                            (name (or (:item/buc item) :uncursed)) ")"))
+         "!"])
+
+      trap
+      [:span.tile.tile-stairs
+       (assoc base-attrs
+              :title (str prefix "Trap: " (:trap/type trap)
+                          (when (:trap/hidden? trap) " [hidden]")))
+       "^"]
+
       :else
       (case (:tile/type tile)
-        :wall [:span.tile.tile-wall "#"]
-        :floor [:span.tile.tile-floor "."]
-        :stairs-down [:span.tile.tile-stairs ">"]
-        :stairs-up [:span.tile.tile-stairs "<"]
-        [:span.tile "?"]))))
+        :wall [:span.tile.tile-wall (assoc base-attrs :title (str prefix "Wall")) "#"]
+        :floor [:span.tile.tile-floor (assoc base-attrs :title (str prefix "Floor")) "."]
+        :stairs-down [:span.tile.tile-stairs (assoc base-attrs :title (str prefix "Stairs down")) ">"]
+        :stairs-up [:span.tile.tile-stairs (assoc base-attrs :title (str prefix "Stairs up")) "<"]
+        [:span.tile (assoc base-attrs :title (str prefix "Unknown")) "?"]))))
+
+(defn- collect-attribute-options
+  [all-entities]
+  (->> (concat known-dev-attributes (mapcat keys all-entities))
+       (filter keyword?)
+       distinct
+       (sort-by str)
+       vec))
 
 (defn dev-panel-fragment
   "Renders the swappable #dev-tools-panel semantic HTML + HTMX 4 fragment."
   [game-state {:keys [notice]}]
   (let [{:keys [meta level-map level-entities all-entities appearance-truth logs]}
         (dev-tools/omniscient-snapshot game-state)
+        active-level (:level meta)
         width (:level/width level-map)
         height (:level/height level-map)
         tiles (:level/tiles level-map)
         by-pos (group-by :fairground/pos level-entities)
+        attr-options (collect-attribute-options all-entities)
         short-seed (subs (or (:seed meta) "") 0 (min 12 (count (or (:seed meta) ""))))]
     (str
      (h/html
@@ -116,12 +258,14 @@
 
        [:div.dev-grid
         [:section.panel
-         [:h3 "Omniscient Reality Map (" (name (:level meta)) ")"]
+         [:div.dev-map-header
+          [:h3 "Omniscient Reality Map (" (name active-level) ")"]
+          [:span#dev-map-coords.dev-coords "Hover map for coords"]]
          [:pre.dungeon-grid
           (for [y (range height)]
             [:div.map-row
              (for [x (range width)]
-               (omniscient-tile-cell (get tiles [x y]) (get by-pos [x y])))])]]
+               (omniscient-tile-cell [x y] (get tiles [x y]) (get by-pos [x y])))])]]
 
         [:section.panel
          [:h3 "Item Appearance Truth"]
@@ -143,15 +287,24 @@
                             :hx-target "#dev-tools-panel"
                             :hx-swap "outerHTML"}
          [:input {:type "hidden" :name "type" :value "dev/set-attr"}]
-         [:select {:name "entity" :aria-label "Entity"}
+         [:select#dev-edit-entity {:name "entity" :aria-label "Entity"}
           (for [ent all-entities]
             (let [eid (:fairground/id ent)
                   label (str (name (or (:fairground/kind ent) :entity))
                              " - "
                              (or (:fairground/name ent) (:item/true-name ent) (pr-str eid)))]
               [:option {:value (str eid)} label]))]
-         [:input {:type "text" :name "attr" :placeholder ":fairground/hp" :value ":fairground/hp" :aria-label "Attribute"}]
-         [:input {:type "text" :name "value" :placeholder "99" :aria-label "EDN value"}]
+         [:input#dev-edit-attr {:type "text"
+                                :name "attr"
+                                :list "dev-attr-options"
+                                :autocomplete "off"
+                                :placeholder ":fairground/hp"
+                                :value ":fairground/hp"
+                                :aria-label "Attribute"}]
+         [:datalist#dev-attr-options
+          (for [attr-kw attr-options]
+            [:option {:value (pr-str attr-kw)}])]
+         [:input#dev-edit-value {:type "text" :name "value" :placeholder "99" :aria-label "EDN value"}]
          [:button {:type "submit"} "Apply"]]
 
         [:h3 "All World Entities (" (count all-entities) ")"]
@@ -159,16 +312,34 @@
          [:thead [:tr [:th "ID"] [:th "Kind"] [:th "Name"] [:th "Pos"] [:th "HP"] [:th "Speed"] [:th "Attributes"]]]
          [:tbody
           (for [ent all-entities]
-            [:tr
-             [:td [:code (str (:fairground/id ent))]]
-             [:td (pr-str (:fairground/kind ent))]
-             [:td (or (:fairground/name ent) (:item/true-name ent) (:item/unidentified-name ent) "-")]
-             [:td (pr-str (:fairground/pos ent))]
-             [:td (if (:fairground/hp ent)
-                    (str (:fairground/hp ent) "/" (:fairground/max-hp ent))
-                    "-")]
-             [:td (or (:fairground/speed ent) "-")]
-             [:td [:code (pr-str (dissoc ent :fairground/memory :fairground/id))]]])]]]
+            (let [eid (:fairground/id ent)
+                  pos (:fairground/pos ent)
+                  on-active-map? (and (vector? pos)
+                                      (= 2 (count pos))
+                                      (or (= active-level (:fairground/level ent))
+                                          (= :tile (:fairground/kind ent))))]
+              [:tr {:id (entity-dom-id eid)
+                    :data-entity-id (str eid)}
+               [:td
+                (if on-active-map?
+                  (let [[px py] pos]
+                    [:a.dev-id-link {:href (str "#" (map-cell-dom-id pos))
+                                     :data-highlight-pos (str px "," py)
+                                     :data-entity-id (str eid)
+                                     :title (str "Highlight at [" px ", " py "] on map")}
+                     [:code (str eid)]])
+                  [:a.dev-id-link {:href "#dev-edit-entity"
+                                   :data-entity-id (str eid)
+                                   :title "Select in property editor"}
+                   [:code (str eid)]])]
+               [:td (pr-str (:fairground/kind ent))]
+               [:td (or (:fairground/name ent) (:item/true-name ent) (:item/unidentified-name ent) "-")]
+               [:td (pr-str pos)]
+               [:td (if (:fairground/hp ent)
+                      (str (:fairground/hp ent) "/" (:fairground/max-hp ent))
+                      "-")]
+               [:td (or (:fairground/speed ent) "-")]
+               [:td [:code (pr-str (dissoc ent :fairground/memory :fairground/id))]]]))]]]
 
        [:section.panel
         [:div.dev-log-header
@@ -187,7 +358,8 @@
               [:strong (str "[" (name level) "] " (name event))]
               " "
               [:code (pr-str data)]])
-           [:li.muted "No log entries captured yet."])]]]))))
+           [:li.muted "No log entries captured yet."])]]
+       [:script (h/raw dev-tools-js)]]))))
 
 (defn dev-page
   "Standalone semantic HTML5 Dev Tools page (used by /dev in Web and the embedded TUI dev server)."
