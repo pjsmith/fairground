@@ -95,6 +95,16 @@ body {
   margin: 0 0 1rem;
 }
 
+.banner-link {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.banner-link:hover {
+  color: var(--text);
+}
+
 .workspace {
   display: grid;
   grid-template-columns: 1fr 280px;

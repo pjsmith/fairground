@@ -110,12 +110,17 @@
          [:p.notice {:role "status"} notice])
 
        (when (not= :running status)
-         [:p.status-banner {:role "alert"}
-          (case status
-            :lost "You have died! Start a new run or load a save."
-            :won "Victory!"
-            :quit "Session ended. Start a new run or load a save."
-            (name status))])
+         (let [new-run-link [:a.banner-link {:href (join-origin api-origin "/game/new")
+                                             :hx-post (join-origin api-origin "/game/new")
+                                             :hx-target "#game-viewport"
+                                             :hx-swap "outerHTML"}
+                             "Start a new run"]]
+           [:p.status-banner {:role "alert"}
+            (case status
+              :lost [:span "You have died! " new-run-link " or load a save."]
+              :won [:span "Victory! " new-run-link "."]
+              :quit [:span "Session ended. " new-run-link " or load a save."]
+              (name status))]))
 
        [:div.workspace
         [:article.map-panel {:aria-label "Dungeon map"}

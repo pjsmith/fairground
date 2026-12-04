@@ -48,10 +48,13 @@
               _ (is (= 200 (:status new-resp)))
               _ (is (= 0 (:turn vm-new)))
               load-resp (handler {:request-method :post :uri "/game/load" :body "slot=web-1"})
-              vm-loaded (edn/read-string (:body (handler {:request-method :get :uri "/api/view-model"})))]
+              vm-loaded (edn/read-string (:body (handler {:request-method :get :uri "/api/view-model"})))
+              quit-resp (handler {:request-method :post :uri "/game/command" :body "type=quit"})]
           (is (= 200 (:status load-resp)))
           (is (= (:turn vm2) (:turn vm-loaded)))
-          (is (= (:seed vm2) (:seed vm-loaded))))))))
+          (is (= (:seed vm2) (:seed vm-loaded)))
+          (is (str/includes? (:body quit-resp) "hx-post=\"/game/new\""))
+          (is (str/includes? (:body quit-resp) ">Start a new run</a>")))))))
 
 (deftest web-separate-host-and-cors-config-test
   (testing "When serve-assets? is false, server disables static HTML/assets and serves CORS-enabled API/HTMX endpoints"
