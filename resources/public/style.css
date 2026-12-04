@@ -78,12 +78,32 @@ body {
   font-weight: 600;
 }
 
+.notice-slot {
+  min-height: 2.4rem;
+  margin-bottom: 0.75rem;
+  display: flex;
+  align-items: center;
+}
+
 .notice {
   background: #172554;
   border: 1px solid #1d4ed8;
   border-radius: 6px;
   padding: 0.5rem 0.75rem;
-  margin: 0 0 1rem;
+  margin: 0;
+  width: 100%;
+}
+
+.status-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 17, 23, 0.72);
+  border-radius: 8px;
+  padding: 1rem;
+  z-index: 10;
 }
 
 .status-banner {
@@ -92,7 +112,8 @@ body {
   border-radius: 6px;
   padding: 0.6rem 0.9rem;
   font-weight: 600;
-  margin: 0 0 1rem;
+  margin: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 .banner-link {
@@ -116,6 +137,10 @@ body {
   .workspace {
     grid-template-columns: 1fr;
   }
+}
+
+.map-panel {
+  position: relative;
 }
 
 .map-panel,

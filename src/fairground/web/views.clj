@@ -106,21 +106,9 @@
          [:div.stat [:dt "Tick"] [:dd (str (or tick 0))]]
          [:div.stat [:dt "Seed"] [:dd [:code short-seed]]]]]
 
-       (when notice
-         [:p.notice {:role "status"} notice])
-
-       (when (not= :running status)
-         (let [new-run-link [:a.banner-link {:href (join-origin api-origin "/game/new")
-                                             :hx-post (join-origin api-origin "/game/new")
-                                             :hx-target "#game-viewport"
-                                             :hx-swap "outerHTML"}
-                             "Start a new run"]]
-           [:p.status-banner {:role "alert"}
-            (case status
-              :lost [:span "You have died! " new-run-link " or load a save."]
-              :won [:span "Victory! " new-run-link "."]
-              :quit [:span "Session ended. " new-run-link " or load a save."]
-              (name status))]))
+       [:div.notice-slot {:aria-live "polite"}
+        (when notice
+          [:p.notice {:role "status"} notice])]
 
        [:div.workspace
         [:article.map-panel {:aria-label "Dungeon map"}
@@ -128,7 +116,20 @@
           (for [y (range height)]
             [:div.map-row
              (for [x (range width)]
-               (tile-cell (get tiles [x y])))])]]
+               (tile-cell (get tiles [x y])))])]
+         (when (not= :running status)
+           (let [new-run-link [:a.banner-link {:href (join-origin api-origin "/game/new")
+                                               :hx-post (join-origin api-origin "/game/new")
+                                               :hx-target "#game-viewport"
+                                               :hx-swap "outerHTML"}
+                               "Start a new run"]]
+             [:div.status-overlay
+              [:p.status-banner {:role "alert"}
+               (case status
+                 :lost [:span "You have died! " new-run-link " or load a save."]
+                 :won [:span "Victory! " new-run-link "."]
+                 :quit [:span "Session ended. " new-run-link " or load a save."]
+                 (name status))]]))]
 
         [:aside.sidebar
          [:section.panel
