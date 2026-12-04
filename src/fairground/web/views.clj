@@ -150,7 +150,8 @@
           [:div.action-row
            (cmd-button api-origin "Get (g)" {:hx-vals "{\"type\":\"pickup\"}" :data-key "g"})
            (cmd-button api-origin "Down (>)" {:hx-vals "{\"type\":\"descend\"}" :data-key ">"})
-           (cmd-button api-origin "Up (<)" {:hx-vals "{\"type\":\"ascend\"}" :data-key "<"})]]
+           (cmd-button api-origin "Up (<)" {:hx-vals "{\"type\":\"ascend\"}" :data-key "<"})]
+          [:p.muted.walk-hint "Walk: Shift+dir or W then dir"]]
 
          [:section.panel
           [:h2 "Inventory"]

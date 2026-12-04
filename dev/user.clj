@@ -15,6 +15,7 @@
     fairground.engine.properties-test
     fairground.tui.tui-integration-test
     fairground.web.web-integration-test
+    fairground.client.walk-test
     fairground.dev-tools-test])
 
 (defn dump

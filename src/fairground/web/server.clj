@@ -6,6 +6,7 @@
   are hosted separately."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [fairground.client.walk :as walk]
             [fairground.engine.core :as engine]
             [fairground.engine.ports :as ports]
             [fairground.web.views :as views])
@@ -170,6 +171,21 @@
                command (params->command params)
                updated (if (:command/type command)
                          (swap! game-atom engine/step-turn command)
+                         @game-atom)
+               vm (engine/view-model updated)
+               saves (ports/list-saves save-port)]
+           (html-response 200
+                          (views/viewport-fragment vm {:api-origin api-origin
+                                                       :saves saves})
+                          cors-origin
+                          {"HX-Trigger" "fairground:world-changed"}))
+
+         (and (= :post request-method) (= "/game/walk" uri))
+         (let [params (parse-form-body body)
+               dir (when-let [d (get params "dir")]
+                     (when-not (str/blank? d) (keyword d)))
+               updated (if dir
+                         (swap! game-atom walk/run-walk dir engine/view-model engine/step-turn)
                          @game-atom)
                vm (engine/view-model updated)
                saves (ports/list-saves save-port)]

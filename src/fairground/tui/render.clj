@@ -118,7 +118,7 @@
                         :won "\n*** VICTORY! ***"
                         :quit "\n*** GAME ENDED ***"
                         "")
-        controls (str "Keys: [h/j/k/l or w/a/s/d] move | [y/u/b/n] diag | [.] wait | [g] get | [e/eN] use | [xN] drop | [>/<] stairs | [S] save | [q] quit"
+        controls (str "Keys: [h/j/k/l or w/a/s/d] move | [w <dir>] walk | [y/u/b/n] diag | [.] wait | [g] get | [e/eN] use | [xN] drop | [>/<] stairs | [S] save | [q] quit"
                       (when (engine/dev-mode?)
                         " | [~] dev"))]
     (str header "\n"

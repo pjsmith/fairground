@@ -23,9 +23,76 @@
     "<": "<",
   };
 
+  const WALK_KEY_TO_DIR = {
+    h: "west",
+    H: "west",
+    ArrowLeft: "west",
+    a: "west",
+    A: "west",
+    j: "south",
+    J: "south",
+    ArrowDown: "south",
+    s: "south",
+    S: "south",
+    k: "north",
+    K: "north",
+    ArrowUp: "north",
+    w: "north",
+    l: "east",
+    L: "east",
+    ArrowRight: "east",
+    d: "east",
+    D: "east",
+    y: "nw",
+    Y: "nw",
+    u: "ne",
+    U: "ne",
+    b: "sw",
+    B: "sw",
+    n: "se",
+    N: "se",
+  };
+
+  let walkArmed = false;
+
+  const triggerWalk = (dir) => {
+    const vp = document.getElementById("game-viewport");
+    if (!vp || !window.htmx) return;
+    const apiOrigin = (vp.dataset.apiOrigin || "").replace(/\/+$/, "");
+    window.htmx.ajax("POST", apiOrigin + "/game/walk", {
+      target: "#game-viewport",
+      swap: "outerHTML",
+      values: { dir },
+    });
+  };
+
   document.addEventListener("keydown", (event) => {
     const tag = event.target && event.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return;
+    }
+
+    // Pressing 'W' arms ADOM walk-mode for the next direction key
+    if (event.key === "W" && !walkArmed) {
+      walkArmed = true;
+      event.preventDefault();
+      return;
+    }
+
+    if (walkArmed) {
+      walkArmed = false;
+      const walkDir = WALK_KEY_TO_DIR[event.key];
+      if (walkDir) {
+        event.preventDefault();
+        triggerWalk(walkDir);
+      }
+      return;
+    }
+
+    // Shift + Arrow or Shift + HJKL/YUBN immediately walks in that direction
+    if (event.shiftKey && WALK_KEY_TO_DIR[event.key]) {
+      event.preventDefault();
+      triggerWalk(WALK_KEY_TO_DIR[event.key]);
       return;
     }
 
