@@ -101,18 +101,21 @@
          :draws 0))
 
 (defn advance-seed
-  "Hashes the canonical store state together with the previous seed and context
-  to derive the next turn's seed."
-  [rng st]
-  (let [facts (store/canonical-facts st)
-        next-seed (sha256-hex (canonical-str {:prev-seed (:current-seed rng)
-                                              :game-version (:game-version rng)
-                                              :content-hash (:content-hash rng)
-                                              :facts facts}))]
-    (assoc rng
-           :current-seed next-seed
-           :prng-state (hex->long next-seed)
-           :draws 0)))
+  "Hashes the canonical transaction delta for tx-id together with the previous seed,
+  tx-id, game-version, and content-hash to derive the next action's seed in O(delta)."
+  ([rng world-store]
+   (advance-seed rng world-store (or (store/latest-tx world-store) 0)))
+  ([rng world-store tx-id]
+   (let [delta (store/canonical-tx-delta world-store tx-id)
+         next-seed (sha256-hex (canonical-str {:prev-seed (:current-seed rng)
+                                               :tx tx-id
+                                               :game-version (:game-version rng)
+                                               :content-hash (:content-hash rng)
+                                               :delta delta}))]
+     (assoc rng
+            :current-seed next-seed
+            :prng-state (hex->long next-seed)
+            :draws 0))))
 
 (defn next-long
   "Generates the next deterministic 64-bit long. Returns [value next-rng]."

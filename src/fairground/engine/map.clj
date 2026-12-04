@@ -7,7 +7,8 @@
    :level/width 40
    :level/height 20
    :level/tiles {[x y] {:tile/type :floor :tile/walkable? true :tile/opaque? false}}}"
-  (:require [fairground.engine.rng :as rng]))
+  (:require [fairground.engine.rng :as rng]
+            [fairground.engine.store :as store]))
 
 (def wall-tile
   {:tile/type :wall
@@ -285,3 +286,69 @@
                  acc))
              (or memory {})
              (:level/tiles composited-map)))
+
+;; --- Copy-on-Write Tile Entities ---
+
+(defn tile-entity-id
+  "Returns the deterministic ECS entity ID for the tile at [x y] on level-id."
+  [level-id [x y]]
+  [:fairground/tile level-id x y])
+
+(defn base-tile-entity
+  "Constructs the default ECS entity map for a tile from the level's base map."
+  [base-map pos]
+  (when-let [tile (tile-at base-map pos)]
+    (merge tile
+           {:fairground/id (tile-entity-id (:level/id base-map) pos)
+            :fairground/kind :tile
+            :fairground/level (:level/id base-map)
+            :fairground/pos pos})))
+
+(defn tile-entity
+  "Resolves the copy-on-write ECS entity for the tile at pos by merging
+  any sparse mutations in world-store atop the level's base terrain."
+  [world-store base-map pos]
+  (when-let [base-ent (base-tile-entity base-map pos)]
+    (if-let [overrides (store/entity world-store (:fairground/id base-ent))]
+      (merge base-ent overrides)
+      base-ent)))
+
+(defn mutate-tile-tx
+  "Produces sparse transaction operations mutating only the specified attributes
+  of the tile entity at [x y] on level-id."
+  [level-id pos attrs]
+  (let [tid (tile-entity-id level-id pos)]
+    (into [[:add tid :fairground/id tid]
+           [:add tid :fairground/kind :tile]
+           [:add tid :fairground/level level-id]
+           [:add tid :fairground/pos pos]]
+          (keep (fn [[k v]]
+                  (when (some? v)
+                    [:add tid k v])))
+          attrs)))
+
+(defn materialize-map
+  "Applies all sparse tile-entity mutations from world-store onto base-map,
+  producing the live reality map."
+  [world-store base-map]
+  (let [level-id (:level/id base-map)
+        mutated-tiles (->> (store/entities world-store)
+                           (filter (fn [ent]
+                                     (and (= :tile (:fairground/kind ent))
+                                          (= level-id (:fairground/level ent))
+                                          (some? (:fairground/pos ent))))))]
+    (if (empty? mutated-tiles)
+      base-map
+      (update base-map :level/tiles
+              (fn [tiles]
+                (reduce (fn [acc ent]
+                          (let [pos (:fairground/pos ent)]
+                            (if (contains? acc pos)
+                              (update acc pos merge (dissoc ent
+                                                            :fairground/id
+                                                            :fairground/kind
+                                                            :fairground/level
+                                                            :fairground/pos))
+                              acc)))
+                        tiles
+                        mutated-tiles))))))

@@ -1,13 +1,17 @@
 (ns fairground.engine.store
-  "Temporal triple store protocol and in-memory backend.
+  "Temporal triple store protocols and in-memory backend.
 
-  Facts are stored as temporal datoms {:e entity :a attr :v val :tx turn :added? bool}
-  where :tx is the monotonically increasing turn count.")
+  Supports multiple logical TemporalStores (e.g. [:world run-id], [:prefs profile-id])
+  backed by a single physical StoreBackend.
+
+  Facts are stored as temporal datoms {:e entity :a attr :v val :tx tx-id :added? bool}
+  where :tx increases monotonically."
+  (:refer-clojure :exclude []))
 
 (defprotocol TemporalStore
-  "Abstract persistence surface for Fairground's temporal triple store."
+  "Abstract persistence surface for a logical temporal triple store."
   (transact [store tx-id tx-data]
-    "Atomically applies tx-data at transaction tx-id (turn count).
+    "Atomically applies tx-data at transaction tx-id.
     Returns an updated store or throws ex-info if any operation is invalid.")
   (as-of [store tx-id]
     "Returns a store view containing only facts transacted at or before tx-id.")
@@ -15,6 +19,8 @@
     "Returns the highest transaction ID in the store, or nil if empty.")
   (all-datoms [store]
     "Returns all datoms in chronological order.")
+  (tx-datoms [store tx-id]
+    "Returns all datoms committed in transaction tx-id.")
   (current-facts [store]
     "Returns a map of {entity-id {attr value}} representing active facts.")
   (entity [store entity-id]
@@ -26,6 +32,16 @@
     Nil or omitted keys act as wildcards.")
   (entity-history [store entity-id]
     "Returns all datoms for entity-id in chronological order."))
+
+(defprotocol StoreBackend
+  "Physical storage backend hosting multiple isolated logical TemporalStores
+  (e.g. [:world run-id] and [:prefs profile-id])."
+  (get-store [backend store-id]
+    "Returns the logical TemporalStore for store-id (creating an empty one if absent).")
+  (put-store [backend store-id store]
+    "Returns an updated backend with store stored under store-id.")
+  (list-stores [backend]
+    "Returns a sorted vector of logical store IDs present in this backend."))
 
 (defn- expand-op
   [op]
@@ -84,22 +100,23 @@
                {}
                attrs-map)))
 
-(defrecord InMemoryStore [datoms index last-tx]
+(defrecord InMemoryStore [datoms index last-tx tx-index]
   TemporalStore
-  (transact [this tx-id tx-data]
+  (transact [_ tx-id tx-data]
     (when-not (and (integer? tx-id) (>= tx-id 0))
-      (throw (ex-info "Transaction ID (turn count) must be a non-negative integer"
+      (throw (ex-info "Transaction ID must be a non-negative integer"
                       {:tx-id tx-id})))
     (when (and (some? last-tx) (< tx-id last-tx))
       (throw (ex-info "Transaction ID must be monotonic (cannot transact earlier than latest-tx)"
                       {:tx-id tx-id :latest-tx last-tx})))
     (let [ops (vec (mapcat expand-op tx-data))
-          {:keys [new-datoms new-index]}
-          (reduce (fn [{:keys [new-datoms new-index]} [kind e a v]]
+          {:keys [new-datoms delta-datoms new-index]}
+          (reduce (fn [{:keys [new-datoms delta-datoms new-index]} [kind e a v]]
                     (case kind
                       :add
                       (let [datom {:e e :a a :v v :tx tx-id :added? true}]
                         {:new-datoms (conj new-datoms datom)
+                         :delta-datoms (conj delta-datoms datom)
                          :new-index (apply-datom-to-index new-index datom)})
 
                       :retract
@@ -107,27 +124,35 @@
                         (if (and existing (or (nil? v) (= v (:v existing))))
                           (let [datom {:e e :a a :v (:v existing) :tx tx-id :added? false}]
                             {:new-datoms (conj new-datoms datom)
+                             :delta-datoms (conj delta-datoms datom)
                              :new-index (apply-datom-to-index new-index datom)})
                           {:new-datoms new-datoms
+                           :delta-datoms delta-datoms
                            :new-index new-index}))))
                   {:new-datoms datoms
+                   :delta-datoms []
                    :new-index index}
-                  ops)]
-      (->InMemoryStore new-datoms new-index tx-id)))
+                  ops)
+          new-tx-index (update tx-index tx-id (fnil into []) delta-datoms)]
+      (->InMemoryStore new-datoms new-index tx-id new-tx-index)))
 
   (as-of [_ tx-id]
     (when-not (and (integer? tx-id) (>= tx-id 0))
       (throw (ex-info "as-of tx-id must be a non-negative integer" {:tx-id tx-id})))
     (let [filtered (into [] (filter #(<= (:tx %) tx-id)) datoms)
           new-last-tx (when (seq filtered)
-                        (reduce max (map :tx filtered)))]
-      (->InMemoryStore filtered (build-index filtered) new-last-tx)))
+                        (reduce max (map :tx filtered)))
+          new-tx-index (into {} (filter (fn [[k _]] (<= k tx-id))) tx-index)]
+      (->InMemoryStore filtered (build-index filtered) new-last-tx new-tx-index)))
 
   (latest-tx [_]
     last-tx)
 
   (all-datoms [_]
     datoms)
+
+  (tx-datoms [_ tx-id]
+    (get tx-index tx-id []))
 
   (current-facts [_]
     (reduce-kv (fn [acc e attrs-map]
@@ -160,14 +185,51 @@
 (defn memory-store
   "Creates an empty in-memory TemporalStore."
   []
-  (->InMemoryStore [] {} nil))
+  (->InMemoryStore [] {} nil {}))
+
+(defrecord InMemoryBackend [stores]
+  StoreBackend
+  (get-store [_ store-id]
+    (get stores store-id (memory-store)))
+  (put-store [_ store-id st]
+    (->InMemoryBackend (assoc stores store-id st)))
+  (list-stores [_]
+    (->> (keys stores)
+         (sort-by pr-str)
+         vec)))
+
+(defn memory-backend
+  "Creates an in-memory StoreBackend hosting multiple logical TemporalStores."
+  []
+  (->InMemoryBackend {}))
+
+(defn transact-in-backend
+  "Convenience helper: transacts tx-data into logical store store-id within backend."
+  [backend store-id tx-id tx-data]
+  (let [updated (transact (get-store backend store-id) tx-id tx-data)]
+    (put-store backend store-id updated)))
+
+(defn next-tx
+  "Returns the next sequential transaction ID for store (0 if empty)."
+  [st]
+  (if-let [t (latest-tx st)]
+    (inc t)
+    0))
 
 (defn canonical-facts
-  "Returns a deterministically ordered vector of [e a v] tuples for all active facts.
-  Used for state hashing and debugging dumps."
-  [store]
-  (->> (current-facts store)
+  "Returns a deterministically ordered vector of [e a v] tuples for all active facts."
+  [st]
+  (->> (current-facts st)
        (mapcat (fn [[e attrs]]
                  (map (fn [[a v]] [e a v]) attrs)))
        (sort-by (fn [[e a _]] [(pr-str e) (pr-str a)]))
+       vec))
+
+(defn canonical-tx-delta
+  "Returns a deterministically ordered vector of [e a v added?] tuples for datoms
+  committed in transaction tx-id. Used for O(delta) Merkle RNG hash chaining."
+  [st tx-id]
+  (->> (tx-datoms st tx-id)
+       (mapv (fn [{:keys [e a v added?]}] [e a v added?]))
+       (sort-by (fn [[e a v added?]] [(pr-str e) (pr-str a) (pr-str v) (str added?)]))
        vec))

@@ -1,11 +1,13 @@
 (ns fairground.engine.command
-  "Unified command execution with player and NPC parity.
+  "Unified atomic command execution with player, NPC, and client parity.
 
-  Both player and NPC actors issue plain command maps and are resolved through
-  the same pure command execution pipeline."
+  Both players (via client-composed atomic commands) and NPCs issue plain command maps
+  and are resolved through the same pure pipeline, with declarative event interceptors."
   (:require [fairground.engine.ecs :as ecs]
+            [fairground.engine.events :as events]
             [fairground.engine.map :as fg-map]
             [fairground.engine.rng :as rng]
+            [fairground.engine.scheduler :as sched]
             [fairground.engine.store :as store]))
 
 (def direction-deltas
@@ -35,35 +37,55 @@
            (:fairground/blocks? ent))))))
 
 (defn- resolve-attack
-  [rng-state attacker target]
+  [st rng-state attacker target element op-registry]
   (let [base-atk (or (:fairground/attack attacker) 1)
         [bonus next-rng] (rng/next-range rng-state 0 2)
-        damage (+ base-atk bonus)
-        new-hp (max 0 (- (or (:fairground/hp target) 1) damage))
-        killed? (zero? new-hp)
-        target-id (:fairground/id target)
-        tx-data (cond-> [[:add target-id :fairground/hp new-hp]]
-                  killed? (conj [:add target-id :fairground/alive? false]
-                                [:add target-id :fairground/blocks? false]))
-        events (cond-> [{:event/type :attack
-                         :event/attacker (:fairground/id attacker)
-                         :event/target target-id
-                         :event/damage damage
-                         :event/remaining-hp new-hp}]
-                 killed? (conj {:event/type :death
-                                :event/actor target-id
-                                :event/by (:fairground/id attacker)}))]
-    {:tx-data tx-data
-     :rng next-rng
-     :events events
-     :status-change (when (and killed? (:fairground/player? target))
-                      :lost)}))
+        raw-damage (+ base-atk bonus)
+        proposed {:event/type :before-damage
+                  :event/attacker (:fairground/id attacker)
+                  :event/target (:fairground/id target)
+                  :event/element (or element :physical)
+                  :event/damage raw-damage}
+        interceptors (events/collect-actor-interceptors st target store/entity)
+        resolved (events/run-interceptors proposed interceptors (or op-registry events/default-ops))]
+    (if (:event/cancelled? resolved)
+      {:tx-data []
+       :rng next-rng
+       :events [{:event/type :attack-cancelled
+                 :event/attacker (:fairground/id attacker)
+                 :event/target (:fairground/id target)
+                 :event/element (:event/element resolved)
+                 :event/reason (:event/cancel-reason resolved)}]
+       :status-change nil}
+      (let [damage (max 0 (:event/damage resolved))
+            new-hp (max 0 (- (or (:fairground/hp target) 1) damage))
+            killed? (zero? new-hp)
+            target-id (:fairground/id target)
+            tx-data (cond-> [[:add target-id :fairground/hp new-hp]]
+                      killed? (conj [:add target-id :fairground/alive? false]
+                                    [:add target-id :fairground/blocks? false]))
+            evts (cond-> [{:event/type :attack
+                           :event/attacker (:fairground/id attacker)
+                           :event/target target-id
+                           :event/element (:event/element resolved)
+                           :event/damage damage
+                           :event/remaining-hp new-hp}]
+                   killed? (conj {:event/type :death
+                                  :event/actor target-id
+                                  :event/by (:fairground/id attacker)}))]
+        {:tx-data tx-data
+         :rng next-rng
+         :events evts
+         :status-change (when (and killed? (:fairground/player? target))
+                          :lost)}))))
 
 (defn execute-command
-  "Executes a single actor command against the current working store and level map.
-  Returns {:tx-data [...] :rng next-rng :events [...] :status-change kw-or-nil}."
-  [{:keys [store level-map rng]} {:command/keys [type actor dir target] :as command}]
-  (let [actor-ent (store/entity store actor)]
+  "Executes a single atomic actor command against the current world store and live level map.
+  Returns {:tx-data [...] :rng next-rng :events [...] :status-change kw-or-nil :action-cost int}."
+  [{:keys [store level-map rng op-registry]}
+   {:command/keys [type actor dir target element] :as command}]
+  (let [actor-ent (store/entity store actor)
+        cost (sched/action-cost command)]
     (cond
       (or (nil? actor-ent) (not (:fairground/alive? actor-ent)))
       {:tx-data []
@@ -71,37 +93,44 @@
        :events [{:event/type :ignored
                  :event/reason :actor-inactive
                  :event/command command}]
-       :status-change nil}
+       :status-change nil
+       :action-cost 0}
 
       (= type :quit)
       (if (:fairground/player? actor-ent)
         {:tx-data []
          :rng rng
          :events [{:event/type :quit :event/actor actor}]
-         :status-change :quit}
+         :status-change :quit
+         :action-cost 0}
         {:tx-data []
          :rng rng
          :events [{:event/type :ignored :event/reason :npc-cannot-quit}]
-         :status-change nil})
+         :status-change nil
+         :action-cost 0})
 
       (= type :wait)
       {:tx-data []
        :rng rng
        :events [{:event/type :wait :event/actor actor}]
-       :status-change nil}
+       :status-change nil
+       :action-cost cost}
 
       (= type :attack)
       (if-let [target-ent (and target (store/entity store target))]
         (if (:fairground/alive? target-ent)
-          (resolve-attack rng actor-ent target-ent)
+          (assoc (resolve-attack store rng actor-ent target-ent element op-registry)
+                 :action-cost cost)
           {:tx-data []
            :rng rng
            :events [{:event/type :ignored :event/reason :target-dead}]
-           :status-change nil})
+           :status-change nil
+           :action-cost cost})
         {:tx-data []
          :rng rng
          :events [{:event/type :ignored :event/reason :target-missing}]
-         :status-change nil})
+         :status-change nil
+         :action-cost cost})
 
       (= type :move)
       (if-let [delta (get direction-deltas dir)]
@@ -109,8 +138,8 @@
               to-pos (add-pos from-pos delta)
               level-id (:fairground/level actor-ent)]
           (if-let [occupant (living-blocking-actor-at store level-id to-pos actor)]
-            ;; Bump-to-attack works identically for players and NPCs
-            (resolve-attack rng actor-ent occupant)
+            (assoc (resolve-attack store rng actor-ent occupant element op-registry)
+                   :action-cost cost)
             (if (fg-map/walkable? level-map to-pos)
               {:tx-data [[:add actor :fairground/pos to-pos]]
                :rng rng
@@ -118,19 +147,22 @@
                          :event/actor actor
                          :event/from from-pos
                          :event/to to-pos}]
-               :status-change nil}
+               :status-change nil
+               :action-cost cost}
               {:tx-data []
                :rng rng
                :events [{:event/type :blocked
                          :event/actor actor
                          :event/target-pos to-pos}]
-               :status-change nil})))
+               :status-change nil
+               :action-cost cost})))
         {:tx-data []
          :rng rng
          :events [{:event/type :ignored
                    :event/reason :unknown-direction
                    :event/dir dir}]
-         :status-change nil})
+         :status-change nil
+         :action-cost 0})
 
       :else
       {:tx-data []
@@ -138,7 +170,8 @@
        :events [{:event/type :ignored
                  :event/reason :unknown-command
                  :event/command command}]
-       :status-change nil})))
+       :status-change nil
+       :action-cost 0})))
 
 (defn- step-direction-toward
   [[x1 y1] [x2 y2]]
@@ -156,7 +189,7 @@
       :else nil)))
 
 (defn decide-npc-command
-  "Determines an NPC's next command using only its composited (perceived) map and the turn RNG.
+  "Determines an NPC's next atomic command using only its zero-leak perceived map and RNG.
   Returns [command next-rng]."
   [perceived-map npc rng-state]
   (let [npc-id (:fairground/id npc)
