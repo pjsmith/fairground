@@ -60,11 +60,17 @@
                   panel-resp (handler {:request-method :get :uri "/dev/panel"})
                   post-resp (handler {:request-method :post
                                       :uri "/dev/command"
-                                      :body (str "type=dev/set-attr&entity=" player-id "&attr=:fairground/hp&value=77")})]
+                                      :body (str "type=dev/set-attr&entity=" player-id "&attr=:fairground/hp&value=77")})
+                  hp-after-dev (:fairground/hp (store/entity (engine/world-store @state-atom) player-id))
+                  cmd-resp (handler {:request-method :post
+                                     :uri "/game/command"
+                                     :body "type=wait"})]
               (is (= 200 (:status index-resp)))
               (is (str/includes? (:body index-resp) "Dev Tools"))
+              (is (str/includes? (:body index-resp) "fairground:dev-changed from:body"))
               (is (= 200 (:status dev-resp)))
               (is (= 200 (:status panel-resp)))
+              (is (str/includes? (:body panel-resp) "fairground:world-changed from:body"))
               (is (str/includes? (:body panel-resp) "potion of healing"))
               (is (str/includes? (:body panel-resp) "Omniscient Reality Map"))
               (is (str/includes? (:body panel-resp) "data-pos=\""))
@@ -76,7 +82,9 @@
               (is (str/includes? (:body panel-resp) "<datalist id=\"dev-attr-options\">"))
               (is (str/includes? (:body panel-resp) "value=\":item/buc\""))
               (is (= 200 (:status post-resp)))
-              (is (= 77 (:fairground/hp (store/entity (engine/world-store @state-atom) player-id))))
+              (is (= "fairground:dev-changed" (get-in post-resp [:headers "HX-Trigger"])))
+              (is (= "fairground:world-changed" (get-in cmd-resp [:headers "HX-Trigger"])))
+              (is (= 77 hp-after-dev))
               (is (some #(= :web/request (:event %)) (log-entries))))
             ;; Embedded dev server for TUI
             (let [srv (start-dev-srv! (atom g0) {:port 0})]

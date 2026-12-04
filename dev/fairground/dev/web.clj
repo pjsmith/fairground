@@ -223,7 +223,9 @@
         short-seed (subs (or (:seed meta) "") 0 (min 12 (count (or (:seed meta) ""))))]
     (str
      (h/html
-      [:section#dev-tools-panel.dev-panel
+      [:section#dev-tools-panel.dev-panel {:hx-get "/dev/panel"
+                                           :hx-trigger "fairground:world-changed from:body"
+                                           :hx-swap "outerHTML"}
        [:header.dev-header
         [:h2 "Fairground Dev Tools"]
         (when (:dev-tainted? meta)
@@ -260,7 +262,7 @@
         [:section.panel
          [:div.dev-map-header
           [:h3 "Omniscient Reality Map (" (name active-level) ")"]
-          [:span#dev-map-coords.dev-coords "Hover map for coords"]]
+          [:div#dev-map-coords.dev-coords "Hover map for coords"]]
          [:pre.dungeon-grid
           (for [y (range height)]
             [:div.map-row
@@ -416,7 +418,9 @@
                       (some? val-edn) (assoc :command/value val-edn))
             _ (dev-log/log! :info :dev/command {:command command})
             updated (swap! game-atom engine/step-turn command)]
-        (html-response 200 (dev-panel-fragment updated {:notice (str "Executed " cmd-type)})))
+        (assoc-in (html-response 200 (dev-panel-fragment updated {:notice (str "Executed " cmd-type)}))
+                  [:headers "HX-Trigger"]
+                  "fairground:dev-changed"))
 
       (and (= :post request-method) (= "/dev/logs/clear" uri))
       (do

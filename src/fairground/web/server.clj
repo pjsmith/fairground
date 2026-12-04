@@ -61,12 +61,15 @@
      "Access-Control-Allow-Headers" "Content-Type, HX-Request, HX-Target, HX-Current-URL"}))
 
 (defn- html-response
-  [status body cors-origin]
-  {:status status
-   :headers (merge {"Content-Type" "text/html; charset=utf-8"
-                    "Cache-Control" "no-store"}
-                   (cors-headers cors-origin))
-   :body body})
+  ([status body cors-origin]
+   (html-response status body cors-origin nil))
+  ([status body cors-origin extra-headers]
+   {:status status
+    :headers (merge {"Content-Type" "text/html; charset=utf-8"
+                     "Cache-Control" "no-store"}
+                    (cors-headers cors-origin)
+                    extra-headers)
+    :body body}))
 
 (defn- asset-response
   [resource-path content-type cors-origin]
@@ -173,7 +176,8 @@
            (html-response 200
                           (views/viewport-fragment vm {:api-origin api-origin
                                                        :saves saves})
-                          cors-origin))
+                          cors-origin
+                          {"HX-Trigger" "fairground:world-changed"}))
 
          (and (= :post request-method) (= "/game/new" uri))
          (let [params (parse-form-body body)
@@ -185,7 +189,8 @@
                           (views/viewport-fragment vm {:api-origin api-origin
                                                        :saves saves
                                                        :notice "Started a new run."})
-                          cors-origin))
+                          cors-origin
+                          {"HX-Trigger" "fairground:world-changed"}))
 
          (and (= :post request-method) (= "/game/save" uri))
          (let [params (parse-form-body body)
@@ -216,7 +221,8 @@
                                                            {:api-origin api-origin
                                                             :saves (ports/list-saves save-port)
                                                             :notice (str "Loaded and verified slot '" (name slot) "'.")})
-                                  cors-origin))
+                                  cors-origin
+                                  {"HX-Trigger" "fairground:world-changed"}))
                  (html-response 409
                                 (views/viewport-fragment (engine/view-model @game-atom)
                                                          {:api-origin api-origin

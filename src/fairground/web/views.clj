@@ -96,7 +96,10 @@
     (str
      (h/html
       [:section#game-viewport {:data-api-origin api-origin
-                               :data-status (name (or status :running))}
+                               :data-status (name (or status :running))
+                               :hx-get (join-origin api-origin "/game/state")
+                               :hx-trigger "fairground:dev-changed from:body"
+                               :hx-swap "outerHTML"}
        [:header.hud
         [:dl.stats
          [:div.stat [:dt "Depth"] [:dd (str (or depth 1) " (" (name (or level :dungeon-1)) ")")]]
