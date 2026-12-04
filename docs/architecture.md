@@ -35,6 +35,8 @@ The triple store is transactional. Game state updates are all applied or none ar
 
 The triple store is also used for preferences, keymappings, and any other mutable data relevant to the engine or the game.
 
+The triple store should possess an abstract surface area (e.g. a protocol) in the engine and it should be possible to back it with different types of back-end, e.g. in-memory, file-system, or backed with a relational DB.
+
 ### Random numbers
 
 The RNG in the game is inspired by Merkle trees. A game is seeded with a seed number or string. Each turn, the game seeds the RNG, performs all the game logic of the turn including any random number generation, then the random number generator hashes the state of the game database (the game data in the triple store) and the previous seed, and uses that hash as the new seed.
@@ -70,6 +72,14 @@ The game map is treated using an abstraction that starts with a base map represe
 Transforms might include: filters to represent line-of-sight, transforms representing an actor's memory (the map might have changed, but the character doesn't know that an area out-of-sight has changed), spells causing hallucinations or other distortions of reality, spells providing insight beyond normal, etc.
 
 Transforms are applied for game logic calculations, and for display. 
+
+### What is common to all games
+
+The common features of all games built with Fairground are the features of classical roguelikes:
+
+* Tile-based maps, split into levels, including an overworld
+* Turn-based gameplay, where a player issues a command each turn
+* Random generation
 
 ## Reference implementations
 
