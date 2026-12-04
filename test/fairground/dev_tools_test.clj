@@ -1,0 +1,100 @@
+(ns fairground.dev-tools-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [fairground.engine.core :as engine]
+            [fairground.engine.ports :as ports]
+            [fairground.engine.store :as store]
+            [fairground.server.content :as srv-content]
+            [fairground.web.server :as web-server]))
+
+(deftest engine-version-fingerprint-and-content-shorthand-test
+  (testing "engine-version automatically embeds a 12-hex code fingerprint"
+    (is (re-matches #"^0\.1\.0\+[0-9a-f]{12}$" engine/engine-version))
+    (is (= 64 (count engine/engine-code-hash))))
+
+  (testing "dir-content resolves shorthand pack name under content/ identically to full path"
+    (let [full-port (srv-content/dir-content "content/reference")
+          short-port (srv-content/dir-content "reference")]
+      (is (= (ports/content-hash full-port) (ports/content-hash short-port)))
+      (is (= (ports/load-content full-port) (ports/load-content short-port))))))
+
+(deftest dev-mode-gating-and-capabilities-test
+  (let [c-port (srv-content/dir-content "reference")
+        save-port (ports/memory-save-store)
+        dev-on-classpath? (boolean (io/resource "fairground/dev/tools.clj"))]
+    (is (= dev-on-classpath? (engine/dev-mode?)))
+    (if dev-on-classpath?
+      (testing "With :dev active, dev commands integrate with Merkle RNG, taint replays, and expose Dev Tools UI & logs"
+        (let [log-clear! (engine/dev-resolve 'fairground.dev.logging/clear!)
+              log-entries (engine/dev-resolve 'fairground.dev.logging/entries)
+              set-enabled! (engine/dev-resolve 'fairground.dev.logging/set-enabled!)
+              start-dev-srv! (engine/dev-resolve 'fairground.dev.web/start-embedded-dev-server!)]
+          (set-enabled! false)
+          (log-clear!)
+          (let [g0 (engine/new-game {:seed "dev-mode-seed" :content-port c-port})
+                player-id (:engine/player-id g0)
+                g1 (engine/step-turn g0 {:command/type :dev/set-attr
+                                         :command/entity player-id
+                                         :command/attr :fairground/hp
+                                         :command/value 99})
+                g2 (engine/step-turn g1 {:command/type :dev/identify-all})
+                replay (engine/export-replay g2)
+                verified (engine/verify-replay replay {:content-port c-port})]
+            (is (= 99 (:fairground/hp (store/entity (engine/world-store g2) player-id))))
+            (is (true? (:engine/dev-tainted? g2)))
+            (is (not= (get-in g0 [:engine/rng :current-seed])
+                      (get-in g1 [:engine/rng :current-seed])))
+            (is (true? (:valid? verified)))
+            (is (true? (:dev-tainted? verified)))
+            (is (false? (:legitimate? verified)))
+            (is (contains? (:fairground/known-item-kinds (store/entity (engine/world-store g2) player-id))
+                           :potion/healing))
+            ;; Web Dev Tools UI & verbose logs
+            (let [state-atom (atom g0)
+                  handler (web-server/make-handler {:content-port c-port
+                                                    :save-port save-port
+                                                    :state-atom state-atom})
+                  index-resp (handler {:request-method :get :uri "/"})
+                  dev-resp (handler {:request-method :get :uri "/dev"})
+                  panel-resp (handler {:request-method :get :uri "/dev/panel"})
+                  post-resp (handler {:request-method :post
+                                      :uri "/dev/command"
+                                      :body (str "type=dev/set-attr&entity=" player-id "&attr=:fairground/hp&value=77")})]
+              (is (= 200 (:status index-resp)))
+              (is (str/includes? (:body index-resp) "Dev Tools"))
+              (is (= 200 (:status dev-resp)))
+              (is (= 200 (:status panel-resp)))
+              (is (str/includes? (:body panel-resp) "potion of healing"))
+              (is (str/includes? (:body panel-resp) "Omniscient Reality Map"))
+              (is (= 200 (:status post-resp)))
+              (is (= 77 (:fairground/hp (store/entity (engine/world-store @state-atom) player-id))))
+              (is (some #(= :web/request (:event %)) (log-entries))))
+            ;; Embedded dev server for TUI
+            (let [srv (start-dev-srv! (atom g0) {:port 0})]
+              (try
+                (is (pos? (:port srv)))
+                (is (str/ends-with? (:url srv) "/dev"))
+                (finally
+                  ((:stop-fn srv)))))
+            (set-enabled! true))))
+
+      (testing "Without :dev, dev commands are blocked and /dev UI endpoints return 404"
+        (let [g0 (engine/new-game {:seed "prod-mode-seed" :content-port c-port})
+              player-id (:engine/player-id g0)
+              orig-hp (:fairground/hp (store/entity (engine/world-store g0) player-id))
+              g1 (engine/step-turn g0 {:command/type :dev/set-attr
+                                       :command/entity player-id
+                                       :command/attr :fairground/hp
+                                       :command/value 99})
+              handler (web-server/make-handler {:content-port c-port
+                                                :save-port save-port
+                                                :seed "prod-web"})
+              index-resp (handler {:request-method :get :uri "/"})
+              dev-resp (handler {:request-method :get :uri "/dev"})]
+          (is (= orig-hp (:fairground/hp (store/entity (engine/world-store g1) player-id))))
+          (is (false? (:engine/dev-tainted? g1)))
+          (is (some #(= :dev-mode-disabled (:event/reason %)) (:engine/events g1)))
+          (is (= 200 (:status index-resp)))
+          (is (not (str/includes? (:body index-resp) "Dev Tools")))
+          (is (= 404 (:status dev-resp))))))))

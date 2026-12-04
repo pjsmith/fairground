@@ -4,6 +4,7 @@
 .calva/
 .clj-kondo/
 .eastwood
+.lsp/
 target/
 classes/
 saves/

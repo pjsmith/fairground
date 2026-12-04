@@ -2,7 +2,8 @@
   "Core Fairground game engine: logical multi-store persistence, variable-speed
   energy/tick scheduler, per-action atomic transactions, hashed-delta Merkle RNG,
   zero-leak perception, off-level catch-up simulation, lossless replay, and time-travel."
-  (:require [fairground.engine.command :as cmd]
+  (:require [clojure.java.io :as io]
+            [fairground.engine.command :as cmd]
             [fairground.engine.ecs :as ecs]
             [fairground.engine.events :as events]
             [fairground.engine.map :as fg-map]
@@ -12,7 +13,54 @@
             [fairground.engine.scheduler :as sched]
             [fairground.engine.store :as store]))
 
-(def engine-version "0.1.0")
+(def base-version "0.1.0")
+
+(def ^:private engine-source-resources
+  ["fairground/engine/command.clj"
+   "fairground/engine/core.clj"
+   "fairground/engine/ecs.clj"
+   "fairground/engine/events.clj"
+   "fairground/engine/map.clj"
+   "fairground/engine/perception.clj"
+   "fairground/engine/ports.clj"
+   "fairground/engine/rng.clj"
+   "fairground/engine/scheduler.clj"
+   "fairground/engine/store.clj"])
+
+(defn compute-engine-code-hash
+  "Computes a deterministic SHA-256 hash over the engine source files on the classpath."
+  []
+  (let [entries (->> (sort engine-source-resources)
+                     (mapv (fn [path]
+                             [path (if-let [res (io/resource path)]
+                                     (slurp res)
+                                     "")])))]
+    (rng/sha256-hex (rng/canonical-str entries))))
+
+(def engine-code-hash
+  (compute-engine-code-hash))
+
+(def engine-version
+  (str base-version "+" (subs engine-code-hash 0 12)))
+
+(defn dev-resolve
+  "Resolves a dev namespace symbol only if :dev is on the classpath; returns nil otherwise."
+  [sym]
+  (try
+    (requiring-resolve sym)
+    (catch java.io.FileNotFoundException _
+      nil)))
+
+(defn dev-mode?
+  "Returns true when the :dev alias tools are loaded/available on the classpath."
+  []
+  (boolean (dev-resolve 'fairground.dev.tools/handle-dev-command)))
+
+(defn dev-log!
+  "Emits a structured verbose log entry when :dev logging is available; no-op otherwise."
+  [level event data]
+  (when-let [log-fn (dev-resolve 'fairground.dev.logging/log!)]
+    (log-fn level event data)))
 
 (defn- level-entity-id
   [level-id]
@@ -267,28 +315,37 @@
         initial-memory (fg-map/update-memory {} initial-view)
         world0-with-mem (store/transact world0 0 [[:add player-id :fairground/memory initial-memory]])
         final-backend (store/put-store phys-backend world-store-id world0-with-mem)
-        rng-ready (rng/advance-seed rng4 world0-with-mem 0)]
-    {:engine/version game-version
-     :engine/initial-seed (str seed)
-     :engine/content resolved-content
-     :engine/content-hash c-hash
-     :engine/level-config level-config
-     :engine/appearance-map appearance-map
-     :engine/op-registry (or op-registry events/default-ops)
-     :engine/backend final-backend
-     :engine/world-store-id world-store-id
-     :engine/prefs-store-id prefs-store-id
-     :engine/rng rng-ready
-     :engine/seed-history {0 (:current-seed rng-ready)}
-     :engine/tx 0
-     :engine/turn 0
-     :engine/tick 0
-     :engine/status :running
-     :engine/player-id player-id
-     :engine/active-level level-id
-     :engine/command-log []
-     :engine/tx-at-turn {0 0}
-     :engine/events [{:event/type :game-started :event/tx 0}]}))
+        rng-ready (rng/advance-seed rng4 world0-with-mem 0)
+        initial-state {:engine/version game-version
+                       :engine/initial-seed (str seed)
+                       :engine/content resolved-content
+                       :engine/content-hash c-hash
+                       :engine/level-config level-config
+                       :engine/appearance-map appearance-map
+                       :engine/op-registry (or op-registry events/default-ops)
+                       :engine/backend final-backend
+                       :engine/world-store-id world-store-id
+                       :engine/prefs-store-id prefs-store-id
+                       :engine/rng rng-ready
+                       :engine/seed-history {0 (:current-seed rng-ready)}
+                       :engine/tx 0
+                       :engine/turn 0
+                       :engine/tick 0
+                       :engine/status :running
+                       :engine/dev-tainted? false
+                       :engine/player-id player-id
+                       :engine/active-level level-id
+                       :engine/command-log []
+                       :engine/tx-at-turn {0 0}
+                       :engine/events [{:event/type :game-started :event/tx 0}]}]
+    (dev-log! :debug :engine/new-game
+              {:version game-version
+               :seed (str seed)
+               :content-hash c-hash
+               :level level-id
+               :npcs (count npcs)
+               :items (count items)})
+    initial-state))
 
 (defn- commit-actor-action
   "Executes and commits a single actor action as one atomic tx in :world,
@@ -306,7 +363,8 @@
         res (cmd/execute-command {:store st
                                   :level-map live-map
                                   :rng action-rng
-                                  :op-registry (:engine/op-registry game-state)}
+                                  :op-registry (:engine/op-registry game-state)
+                                  :dev-command-handler (dev-resolve 'fairground.dev.tools/handle-dev-command)}
                                  (assoc command :command/actor actor-id))
         actor-energy-before (get energy-updates actor-id
                                  (or (:fairground/energy (store/entity st actor-id)) 0))
@@ -344,13 +402,24 @@
         next-backend (store/put-store (:engine/backend game-state)
                                       (:engine/world-store-id game-state)
                                       committed-world)
-        next-status (or (:status-change res) (:engine/status game-state))]
+        next-status (or (:status-change res) (:engine/status game-state))
+        dev-tainted? (boolean (or (:engine/dev-tainted? game-state)
+                                  (:dev-tainted? res)))]
+    (dev-log! :debug :engine/action-committed
+              {:tx next-tx
+               :tick new-tick
+               :actor actor-id
+               :command command
+               :events (:events res)
+               :seed (:current-seed next-rng)
+               :dev-tainted? dev-tainted?})
     (-> game-state
         (assoc :engine/backend next-backend
                :engine/rng next-rng
                :engine/tx next-tx
                :engine/tick new-tick
-               :engine/status next-status)
+               :engine/status next-status
+               :engine/dev-tainted? dev-tainted?)
         (update :engine/seed-history assoc next-tx (:current-seed next-rng))
         (update :engine/events into (:events res)))))
 
@@ -419,6 +488,10 @@
           next-backend (store/put-store (:engine/backend game-state)
                                         (:engine/world-store-id game-state)
                                         committed)]
+      (dev-log! :debug :engine/level-entered
+                {:tx next-tx
+                 :level target-level-id
+                 :catchup-ticks elapsed})
       (-> game-state
           (assoc :engine/backend next-backend
                  :engine/rng next-rng
@@ -549,21 +622,29 @@
      :events (:engine/events game-state)}))
 
 (defn run-loop
-  "Runs the game loop using the supplied InputPort and OutputPort."
-  [initial-state {:keys [input-port output-port max-turns]}]
-  (when output-port
-    (ports/render! output-port (view-model initial-state)))
-  (loop [state initial-state
-         steps 0]
-    (if (or (not= :running (:engine/status state))
-            (and max-turns (>= steps max-turns)))
-      state
-      (if-let [command (ports/next-command input-port state)]
-        (let [next-state (step-turn state command)]
-          (when output-port
-            (ports/render! output-port (view-model next-state)))
-          (recur next-state (inc steps)))
-        state))))
+  "Runs the game loop using the supplied InputPort and OutputPort.
+  Optionally accepts :state-atom so an external dev server can inspect or mutate state."
+  [initial-state {:keys [input-port output-port max-turns state-atom]}]
+  (when state-atom
+    (reset! state-atom initial-state))
+  (let [get-state (if state-atom
+                    (fn [] @state-atom)
+                    (constantly initial-state))]
+    (when output-port
+      (ports/render! output-port (view-model (get-state))))
+    (loop [state (get-state)
+           steps 0]
+      (if (or (not= :running (:engine/status state))
+              (and max-turns (>= steps max-turns)))
+        state
+        (if-let [command (ports/next-command input-port state)]
+          (let [next-state (if state-atom
+                             (swap! state-atom step-turn command)
+                             (step-turn state command))]
+            (when output-port
+              (ports/render! output-port (view-model next-state)))
+            (recur next-state (inc steps)))
+          (if state-atom @state-atom state))))))
 
 (defn export-replay
   "Exports a lossless replay representation of a game (seed + player commands + verification metadata)."
@@ -575,6 +656,7 @@
    :commands (:engine/command-log game-state)
    :turn (:engine/turn game-state)
    :tx (:engine/tx game-state)
+   :dev-tainted? (boolean (:engine/dev-tainted? game-state))
    :final-seed (get-in game-state [:engine/rng :current-seed])})
 
 (defn replay-game
@@ -595,11 +677,14 @@
         actual-seed (get-in replayed [:engine/rng :current-seed])
         actual-turn (:engine/turn replayed)
         actual-tx (:engine/tx replayed)
+        dev-tainted? (boolean (:dev-tainted? replay-data))
         valid? (and (= (:final-seed replay-data) actual-seed)
                     (= (:turn replay-data) actual-turn)
                     (= (:tx replay-data) actual-tx)
                     (= (:content-hash replay-data) (:engine/content-hash replayed)))]
     {:valid? valid?
+     :dev-tainted? dev-tainted?
+     :legitimate? (and valid? (not dev-tainted?))
      :expected-seed (:final-seed replay-data)
      :actual-seed actual-seed
      :expected-turn (:turn replay-data)

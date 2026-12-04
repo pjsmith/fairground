@@ -40,6 +40,7 @@
     (cond
       (str/blank? trimmed) nil
       (= trimmed "S") {:tui/action :save}
+      (and (engine/dev-mode?) (or (= trimmed "~") (= trimmed "D"))) {:tui/action :dev-tools}
       (= trimmed "q") {:command/type :quit}
       (or (= trimmed ".") (= trimmed "wait")) {:command/type :wait}
       (or (= trimmed "g") (= trimmed ",")) {:command/type :pickup}
@@ -54,8 +55,8 @@
 
 (defn terminal-input
   "Creates an InputPort reading line-oriented commands from reader (defaults to *in*).
-  Handles host-level :save directly via save-port without touching the engine."
-  [{:keys [reader out save-port save-id] :or {save-id :quicksave}}]
+  Handles host-level :save and optional :dev-tools actions without advancing turn."
+  [{:keys [reader out save-port save-id on-dev-tools] :or {save-id :quicksave}}]
   (let [rdr (or reader (BufferedReader. *in*))]
     (reify ports/InputPort
       (next-command [_ game-state]
@@ -76,6 +77,14 @@
                       (ports/save-game! save-port save-id (engine/export-replay game-state))
                       (binding [*out* (or out *out*)]
                         (println (str "Saved game to slot " (name save-id) "."))
+                        (flush)))
+                    (recur))
+
+                  (= :dev-tools (:tui/action parsed))
+                  (do
+                    (let [msg (when on-dev-tools (on-dev-tools))]
+                      (binding [*out* (or out *out*)]
+                        (println (or msg "Dev tools unavailable."))
                         (flush)))
                     (recur))
 

@@ -1,6 +1,7 @@
 (ns fairground.tui.render
   "Pure ANSI/ASCII frame renderer and OutputPort for the in-process TUI."
   (:require [clojure.string :as str]
+            [fairground.engine.core :as engine]
             [fairground.engine.ports :as ports]))
 
 (def ^:private ansi-reset "\u001b[0m")
@@ -117,7 +118,9 @@
                         :won "\n*** VICTORY! ***"
                         :quit "\n*** GAME ENDED ***"
                         "")
-        controls "Keys: [h/j/k/l or w/a/s/d] move | [y/u/b/n] diag | [.] wait | [g] get | [e/eN] use | [xN] drop | [>/<] stairs | [S] save | [q] quit"]
+        controls (str "Keys: [h/j/k/l or w/a/s/d] move | [y/u/b/n] diag | [.] wait | [g] get | [e/eN] use | [xN] drop | [>/<] stairs | [S] save | [q] quit"
+                      (when (engine/dev-mode?)
+                        " | [~] dev"))]
     (str header "\n"
          border "\n"
          (str/join "\n" map-rows) "\n"

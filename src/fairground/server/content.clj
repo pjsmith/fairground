@@ -35,10 +35,22 @@
               a
               b))
 
+(defn resolve-content-dir
+  "Resolves dir-or-name as a direct directory path, or falls back to content/<name>."
+  ^File [dir-or-name]
+  (let [direct (io/file dir-or-name)
+        nested (io/file "content" (str dir-or-name))]
+    (cond
+      (and (.exists direct) (.isDirectory direct)) direct
+      (and (.exists nested) (.isDirectory nested)) nested
+      :else (throw (ex-info "Content directory does not exist or is not a directory"
+                            {:requested dir-or-name
+                             :tried [(.getPath direct) (.getPath nested)]})))))
+
 (defn dir-content
-  "Creates a ContentPort backed by a directory of EDN files."
-  [dir-path]
-  (let [dir (io/file dir-path)
+  "Creates a ContentPort backed by a directory of EDN files (or pack name under content/)."
+  [dir-or-name]
+  (let [dir (resolve-content-dir dir-or-name)
         files (edn-files-in-dir dir)
         raw-entries (mapv (fn [[rel-path ^File f]]
                             [rel-path (slurp f)])

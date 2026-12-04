@@ -196,8 +196,8 @@
 
 (defn index-page
   "Renders the full semantic HTML5 page with HTMX 4 and vanilla JS keyboard bindings."
-  [view-model {:keys [asset-origin api-origin saves notice]
-               :or {asset-origin "" api-origin "" saves []}}]
+  [view-model {:keys [asset-origin api-origin saves notice dev-mode?]
+               :or {asset-origin "" api-origin "" saves [] dev-mode? false}}]
   (str
    "<!DOCTYPE html>\n"
    (h/html
@@ -213,7 +213,20 @@
       [:main.app-shell
        [:header.app-title
         [:h1 "Fairground"]
-        [:p.subtitle "Deterministic Roguelike Engine · HTMX 4 Reference Client"]]
+        [:p.subtitle "Deterministic Roguelike Engine · HTMX 4 Reference Client"]
+        (when dev-mode?
+          [:div.dev-toolbar
+           [:button.dev-tools-btn {:type "button"
+                                   :hx-get (join-origin api-origin "/dev/panel")
+                                   :hx-target "#dev-drawer"
+                                   :hx-swap "innerHTML"}
+            "Dev Tools"]
+           [:a.dev-tools-link {:href (join-origin api-origin "/dev")
+                               :target "_blank"
+                               :rel "noopener"}
+            "Open /dev"]])]
        (h/raw (viewport-fragment view-model {:api-origin api-origin
                                              :saves saves
-                                             :notice notice}))]]])))
+                                             :notice notice}))
+       (when dev-mode?
+         [:div#dev-drawer])]]])))

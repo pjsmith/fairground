@@ -139,7 +139,7 @@
 (defn execute-command
   "Executes a single atomic actor command against the current world store and live level map.
   Returns {:tx-data [...] :rng next-rng :events [...] :status-change kw-or-nil :action-cost int}."
-  [{:keys [store level-map rng op-registry]}
+  [{:keys [store level-map rng op-registry dev-command-handler]}
    {:command/keys [type actor dir target element item-id] :as command}]
   (let [actor-ent (store/entity store actor)
         cost (sched/action-cost command)]
@@ -317,6 +317,21 @@
          :events [{:event/type :ignored
                    :event/reason :unknown-direction
                    :event/dir dir}]
+         :status-change nil
+         :action-cost 0})
+
+      (and (keyword? type) (= "dev" (namespace type)))
+      (if dev-command-handler
+        (dev-command-handler {:store store
+                              :level-map level-map
+                              :rng rng
+                              :actor actor-ent}
+                             command)
+        {:tx-data []
+         :rng rng
+         :events [{:event/type :ignored
+                   :event/reason :dev-mode-disabled
+                   :event/command command}]
          :status-change nil
          :action-cost 0})
 

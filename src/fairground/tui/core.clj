@@ -46,6 +46,16 @@
                         :content-port content-port
                         :level-config level-config}))))
 
+(defn- ensure-dev-server!
+  [state-atom dev-server-atom dev-port]
+  (if-let [existing @dev-server-atom]
+    (str "Dev tools already running at " (:url existing))
+    (if-let [start-fn (engine/dev-resolve 'fairground.dev.web/start-embedded-dev-server!)]
+      (let [started (start-fn state-atom {:port (or dev-port 8089)})]
+        (reset! dev-server-atom started)
+        (str "Dev tools available at " (:url started)))
+      "Dev tools are only available when running with the :dev alias.")))
+
 (defn -main
   "Entry point for the in-process TUI reference implementation."
   [& args]
@@ -56,8 +66,16 @@
                                    :content-port content-port
                                    :save-port save-port
                                    :load-slot load-slot})
+        state-atom (atom initial-state)
+        dev-server-atom (atom nil)
         input-port (tui-input/terminal-input {:save-port save-port
-                                              :save-id (or load-slot :quicksave)})
+                                              :save-id (or load-slot :quicksave)
+                                              :on-dev-tools #(ensure-dev-server! state-atom dev-server-atom 8089)})
         output-port (tui-render/terminal-output {:ansi? ansi?})]
-    (engine/run-loop initial-state {:input-port input-port
-                                    :output-port output-port})))
+    (try
+      (engine/run-loop initial-state {:input-port input-port
+                                      :output-port output-port
+                                      :state-atom state-atom})
+      (finally
+        (when-let [srv @dev-server-atom]
+          ((:stop-fn srv)))))))

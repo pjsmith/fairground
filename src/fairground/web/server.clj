@@ -107,123 +107,131 @@
     :or {serve-assets? true
          asset-origin ""
          api-origin ""}}]
-  (let [game-atom (or state-atom (atom (new-run-state content-port seed)))]
-    (fn [{:keys [request-method uri body]}]
-      (cond
-        (= :options request-method)
-        {:status 204
-         :headers (cors-headers cors-origin)
-         :body ""}
+  (let [game-atom (or state-atom (atom (new-run-state content-port seed)))
+        make-dev-handler (engine/dev-resolve 'fairground.dev.web/make-dev-handler)
+        dev-mode? (boolean make-dev-handler)
+        dev-handler (when make-dev-handler (make-dev-handler game-atom))]
+    (fn [{:keys [request-method uri body] :as req}]
+      (engine/dev-log! :info :web/request {:method request-method :uri uri})
+      (or
+       (when dev-handler
+         (dev-handler req))
+       (cond
+         (= :options request-method)
+         {:status 204
+          :headers (cors-headers cors-origin)
+          :body ""}
 
-        (and (= :get request-method) (= "/" uri))
-        (if serve-assets?
-          (let [vm (engine/view-model @game-atom)
-                saves (ports/list-saves save-port)]
-            (html-response 200
-                           (views/index-page vm {:asset-origin asset-origin
-                                                 :api-origin api-origin
-                                                 :saves saves})
-                           cors-origin))
-          {:status 404
-           :headers (merge {"Content-Type" "text/plain; charset=utf-8"}
-                           (cors-headers cors-origin))
-           :body "Front-end assets are disabled on this server (--serve-assets false)."})
+         (and (= :get request-method) (= "/" uri))
+         (if serve-assets?
+           (let [vm (engine/view-model @game-atom)
+                 saves (ports/list-saves save-port)]
+             (html-response 200
+                            (views/index-page vm {:asset-origin asset-origin
+                                                  :api-origin api-origin
+                                                  :saves saves
+                                                  :dev-mode? dev-mode?})
+                            cors-origin))
+           {:status 404
+            :headers (merge {"Content-Type" "text/plain; charset=utf-8"}
+                            (cors-headers cors-origin))
+            :body "Front-end assets are disabled on this server (--serve-assets false)."})
 
-        (and (= :get request-method) (= "/assets/style.css" uri))
-        (if serve-assets?
-          (asset-response "public/style.css" "text/css; charset=utf-8" cors-origin)
-          {:status 404 :headers (cors-headers cors-origin) :body "Not found"})
+         (and (= :get request-method) (= "/assets/style.css" uri))
+         (if serve-assets?
+           (asset-response "public/style.css" "text/css; charset=utf-8" cors-origin)
+           {:status 404 :headers (cors-headers cors-origin) :body "Not found"})
 
-        (and (= :get request-method) (= "/assets/game.js" uri))
-        (if serve-assets?
-          (asset-response "public/game.js" "application/javascript; charset=utf-8" cors-origin)
-          {:status 404 :headers (cors-headers cors-origin) :body "Not found"})
+         (and (= :get request-method) (= "/assets/game.js" uri))
+         (if serve-assets?
+           (asset-response "public/game.js" "application/javascript; charset=utf-8" cors-origin)
+           {:status 404 :headers (cors-headers cors-origin) :body "Not found"})
 
-        (and (= :get request-method) (= "/game/state" uri))
-        (let [vm (engine/view-model @game-atom)
-              saves (ports/list-saves save-port)]
-          (html-response 200
-                         (views/viewport-fragment vm {:api-origin api-origin
-                                                      :saves saves})
-                         cors-origin))
+         (and (= :get request-method) (= "/game/state" uri))
+         (let [vm (engine/view-model @game-atom)
+               saves (ports/list-saves save-port)]
+           (html-response 200
+                          (views/viewport-fragment vm {:api-origin api-origin
+                                                       :saves saves})
+                          cors-origin))
 
-        (and (= :get request-method) (= "/api/view-model" uri))
-        {:status 200
-         :headers (merge {"Content-Type" "application/edn; charset=utf-8"
-                          "Cache-Control" "no-store"}
-                         (cors-headers cors-origin))
-         :body (pr-str (engine/view-model @game-atom))}
+         (and (= :get request-method) (= "/api/view-model" uri))
+         {:status 200
+          :headers (merge {"Content-Type" "application/edn; charset=utf-8"
+                           "Cache-Control" "no-store"}
+                          (cors-headers cors-origin))
+          :body (pr-str (engine/view-model @game-atom))}
 
-        (and (= :post request-method) (= "/game/command" uri))
-        (let [params (parse-form-body body)
-              command (params->command params)
-              updated (if (:command/type command)
-                        (swap! game-atom engine/step-turn command)
-                        @game-atom)
-              vm (engine/view-model updated)
-              saves (ports/list-saves save-port)]
-          (html-response 200
-                         (views/viewport-fragment vm {:api-origin api-origin
-                                                      :saves saves})
-                         cors-origin))
+         (and (= :post request-method) (= "/game/command" uri))
+         (let [params (parse-form-body body)
+               command (params->command params)
+               updated (if (:command/type command)
+                         (swap! game-atom engine/step-turn command)
+                         @game-atom)
+               vm (engine/view-model updated)
+               saves (ports/list-saves save-port)]
+           (html-response 200
+                          (views/viewport-fragment vm {:api-origin api-origin
+                                                       :saves saves})
+                          cors-origin))
 
-        (and (= :post request-method) (= "/game/new" uri))
-        (let [params (parse-form-body body)
-              fresh (new-run-state content-port (get params "seed"))
-              _ (reset! game-atom fresh)
-              vm (engine/view-model fresh)
-              saves (ports/list-saves save-port)]
-          (html-response 200
-                         (views/viewport-fragment vm {:api-origin api-origin
-                                                      :saves saves
-                                                      :notice "Started a new run."})
-                         cors-origin))
+         (and (= :post request-method) (= "/game/new" uri))
+         (let [params (parse-form-body body)
+               fresh (new-run-state content-port (get params "seed"))
+               _ (reset! game-atom fresh)
+               vm (engine/view-model fresh)
+               saves (ports/list-saves save-port)]
+           (html-response 200
+                          (views/viewport-fragment vm {:api-origin api-origin
+                                                       :saves saves
+                                                       :notice "Started a new run."})
+                          cors-origin))
 
-        (and (= :post request-method) (= "/game/save" uri))
-        (let [params (parse-form-body body)
-              slot-str (str/trim (or (get params "slot") "quicksave"))
-              slot (keyword (if (str/blank? slot-str) "quicksave" slot-str))
-              state @game-atom
-              _ (ports/save-game! save-port slot (engine/export-replay state))
-              vm (engine/view-model state)
-              saves (ports/list-saves save-port)]
-          (html-response 200
-                         (views/viewport-fragment vm {:api-origin api-origin
-                                                      :saves saves
-                                                      :notice (str "Saved game to slot '" (name slot) "'.")})
-                         cors-origin))
+         (and (= :post request-method) (= "/game/save" uri))
+         (let [params (parse-form-body body)
+               slot-str (str/trim (or (get params "slot") "quicksave"))
+               slot (keyword (if (str/blank? slot-str) "quicksave" slot-str))
+               state @game-atom
+               _ (ports/save-game! save-port slot (engine/export-replay state))
+               vm (engine/view-model state)
+               saves (ports/list-saves save-port)]
+           (html-response 200
+                          (views/viewport-fragment vm {:api-origin api-origin
+                                                       :saves saves
+                                                       :notice (str "Saved game to slot '" (name slot) "'.")})
+                          cors-origin))
 
-        (and (= :post request-method) (= "/game/load" uri))
-        (let [params (parse-form-body body)
-              slot-str (str/trim (or (get params "slot") ""))
-              slot (when-not (str/blank? slot-str) (keyword slot-str))
-              replay (when slot (ports/load-game save-port slot))]
-          (if replay
-            (let [{:keys [valid? game-state]} (engine/verify-replay replay {:content-port content-port})]
-              (if valid?
-                (do
-                  (reset! game-atom game-state)
-                  (html-response 200
-                                 (views/viewport-fragment (engine/view-model game-state)
-                                                          {:api-origin api-origin
-                                                           :saves (ports/list-saves save-port)
-                                                           :notice (str "Loaded and verified slot '" (name slot) "'.")})
-                                 cors-origin))
-                (html-response 409
-                               (views/viewport-fragment (engine/view-model @game-atom)
-                                                        {:api-origin api-origin
-                                                         :saves (ports/list-saves save-port)
-                                                         :notice "Save failed verification (content/version mismatch)."})
-                               cors-origin)))
-            (html-response 404
-                           (views/viewport-fragment (engine/view-model @game-atom)
-                                                    {:api-origin api-origin
-                                                     :saves (ports/list-saves save-port)
-                                                     :notice "Save slot not found."})
-                           cors-origin)))
+         (and (= :post request-method) (= "/game/load" uri))
+         (let [params (parse-form-body body)
+               slot-str (str/trim (or (get params "slot") ""))
+               slot (when-not (str/blank? slot-str) (keyword slot-str))
+               replay (when slot (ports/load-game save-port slot))]
+           (if replay
+             (let [{:keys [valid? game-state]} (engine/verify-replay replay {:content-port content-port})]
+               (if valid?
+                 (do
+                   (reset! game-atom game-state)
+                   (html-response 200
+                                  (views/viewport-fragment (engine/view-model game-state)
+                                                           {:api-origin api-origin
+                                                            :saves (ports/list-saves save-port)
+                                                            :notice (str "Loaded and verified slot '" (name slot) "'.")})
+                                  cors-origin))
+                 (html-response 409
+                                (views/viewport-fragment (engine/view-model @game-atom)
+                                                         {:api-origin api-origin
+                                                          :saves (ports/list-saves save-port)
+                                                          :notice "Save failed verification (content/version mismatch)."})
+                                cors-origin)))
+             (html-response 404
+                            (views/viewport-fragment (engine/view-model @game-atom)
+                                                     {:api-origin api-origin
+                                                      :saves (ports/list-saves save-port)
+                                                      :notice "Save slot not found."})
+                            cors-origin)))
 
-        :else
-        {:status 404
-         :headers (merge {"Content-Type" "text/plain; charset=utf-8"}
-                         (cors-headers cors-origin))
-         :body "Not found"}))))
+         :else
+         {:status 404
+          :headers (merge {"Content-Type" "text/plain; charset=utf-8"}
+                          (cors-headers cors-origin))
+          :body "Not found"})))))
