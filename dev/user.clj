@@ -12,8 +12,9 @@
     fairground.engine.perception-and-compositing-test
     fairground.engine.replay-and-errors-test
     fairground.engine.integration-test
-    fairground.engine.items-test
+    fairground.engine.mechanics-test
     fairground.engine.properties-test
+    fairground.content.reference-content-test
     fairground.tui.tui-integration-test
     fairground.web.web-integration-test
     fairground.client.walk-test

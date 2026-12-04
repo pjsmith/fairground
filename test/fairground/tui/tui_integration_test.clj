@@ -138,28 +138,3 @@
       (is (str/includes? rendered "Saved game to slot session-1."))
       (is (str/includes? rendered "GAME ENDED"))
       (is (= [:session-1] (ports/list-saves save-port))))))
-
-(deftest fixed-vs-randomized-potion-appearances-and-instance-buc-test
-  (testing "Potion of water is always 'watery potion', healing/poison randomize across seeds, and B/U/C varies per instance"
-    (let [c-port (srv-content/dir-content "reference")
-          runs (mapv #(engine/new-game {:seed (str "pot-seed-" %) :content-port c-port})
-                     (range 25))
-          water-names (set (map #(get-in % [:engine/appearance-map :potion/water]) runs))
-          healing-names (set (map #(get-in % [:engine/appearance-map :potion/healing]) runs))
-          poison-names (set (map #(get-in % [:engine/appearance-map :potion/poison]) runs))
-          all-bucs (->> runs
-                        (mapcat (fn [g]
-                                  (->> (store/entities (engine/world-store g))
-                                       (filter #(= :item (:fairground/kind %)))
-                                       (map :item/buc))))
-                        set)]
-      (is (= #{"watery potion"} water-names))
-      (is (> (count healing-names) 1))
-      (is (> (count poison-names) 1))
-      ;; Within every single run, healing and poison never share the same appearance
-      (is (every? (fn [g]
-                    (not= (get-in g [:engine/appearance-map :potion/healing])
-                          (get-in g [:engine/appearance-map :potion/poison])))
-                  runs))
-      ;; Per-instance B/U/C produces blessed, uncursed, and cursed instances across runs
-      (is (= #{:blessed :uncursed :cursed} all-bucs)))))
