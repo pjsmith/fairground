@@ -13,7 +13,8 @@
     fairground.engine.replay-and-errors-test
     fairground.engine.integration-test
     fairground.engine.properties-test
-    fairground.tui.tui-integration-test])
+    fairground.tui.tui-integration-test
+    fairground.web.web-integration-test])
 
 (defn dump
   "Pretty-prints any data structure and returns it unchanged for pipeline inspection."
