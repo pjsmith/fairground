@@ -117,10 +117,9 @@
                                                    :fairground/speed 200}]})
           g0 (engine/new-game {:seed "speed-test" :content-port content-port})
           g1 (engine/step-turn g0 {:command/type :wait})]
-      ;; Player acts at tx 1 (energy 1000 -> 0); Quickling reaches 1000 at tick 5 (tx 2) and tick 10 (tx 3)
-      ;; Note: at tick 10 both reach 1000; depending on UUID tie-break Quickling takes 1 or 2 actions before player's next turn
-      (is (>= (:engine/tx g1) 2))
-      (is (= 10 (:engine/tick g1))))))
+      ;; Player acts at tx 1 (tick 0); Quickling acts at tx 2 (tick 1) and tx 3 (tick 6)
+      (is (= 3 (:engine/tx g1)))
+      (is (= 6 (:engine/tick g1))))))
 
 (deftest copy-on-write-tile-entities-test
   (testing "Tiles behave as ECS entities with zero datoms until mutated, and as-of reverts mutations"

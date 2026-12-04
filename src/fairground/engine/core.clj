@@ -121,7 +121,7 @@
                           :fairground/max-hp 6
                           :fairground/attack 2
                           :fairground/speed sched/default-speed
-                          :fairground/energy 0
+                          :fairground/energy (dec sched/action-threshold)
                           :fairground/vision-radius 5
                           :fairground/actor? true
                           :fairground/player? false
