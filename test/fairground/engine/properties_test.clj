@@ -54,6 +54,43 @@
             (recur (into rest-q nbrs)
                    (into visited nbrs))))))))
 
+(defn- pos-in-room?
+  [[px py] {:keys [x y w h]}]
+  (and (<= x px) (< px (+ x w))
+       (<= y py) (< py (+ y h))))
+
+(defn- rooms-separated?
+  "Returns true if no two distinct rooms are within 2 tiles of each other
+  (preventing touching walls and zero-length corridors)."
+  [rooms]
+  (every? (fn [[i r1]]
+            (every? (fn [[j r2]]
+                      (if (<= j i)
+                        true
+                        (or (<= (+ (:x r1) (:w r1) 2) (:x r2))
+                            (<= (+ (:x r2) (:w r2) 2) (:x r1))
+                            (<= (+ (:y r1) (:h r1) 2) (:y r2))
+                            (<= (+ (:y r2) (:h r2) 2) (:y r1)))))
+                    (map-indexed vector rooms)))
+          (map-indexed vector rooms)))
+
+(defn- no-illegal-2x2-walkable-blocks?
+  "Returns true if every 2x2 block of walkable tiles lies completely inside a single room.
+  Catches both 2-wide corridors and corridors stuck flush to the side of a room."
+  [game-map rooms]
+  (let [w (:level/width game-map)
+        h (:level/height game-map)]
+    (every? (fn [[x y]]
+              (let [quad [[x y] [(inc x) y] [x (inc y)] [(inc x) (inc y)]]]
+                (if (every? #(fg-map/walkable? game-map %) quad)
+                  (boolean (some (fn [room]
+                                   (every? #(pos-in-room? % room) quad))
+                                 rooms))
+                  true)))
+            (for [x (range (dec w))
+                  y (range (dec h))]
+              [x y]))))
+
 (defspec dungeon-generation-connectivity-and-bounds-prop 50
   (prop/for-all [seed gen-seed
                  width (gen/choose 14 38)
@@ -61,14 +98,16 @@
                  max-rooms (gen/choose 2 9)]
                 (let [r (rng/init-rng {:seed seed :game-version "0.1.0" :content-hash "prop"})
                       cfg {:width width :height height :max-rooms max-rooms}
-                      [m1 {:keys [spawn-pos stairs-down-pos]} _] (fg-map/generate-rooms-dungeon r cfg)
+                      [m1 {:keys [rooms spawn-pos stairs-down-pos]} _] (fg-map/generate-rooms-dungeon r cfg)
                       [m2 _ _] (fg-map/generate-rooms-dungeon r cfg)]
                   (and (= m1 m2)
                        (fg-map/in-bounds? m1 spawn-pos)
                        (fg-map/in-bounds? m1 stairs-down-pos)
                        (fg-map/walkable? m1 spawn-pos)
                        (fg-map/walkable? m1 stairs-down-pos)
-                       (reachable? m1 spawn-pos stairs-down-pos)))))
+                       (reachable? m1 spawn-pos stairs-down-pos)
+                       (rooms-separated? rooms)
+                       (no-illegal-2x2-walkable-blocks? m1 rooms)))))
 
 (defspec lossless-replay-determinism-prop 30
   (prop/for-all [seed gen-seed

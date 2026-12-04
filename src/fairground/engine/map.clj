@@ -76,12 +76,31 @@
   [{:keys [x y w h]}]
   [(+ x (quot w 2)) (+ y (quot h 2))])
 
-(defn- rooms-overlap?
+(defn- rooms-too-close?
+  "Returns true if rooms a and b have fewer than 2 wall tiles separating them."
   [a b]
-  (and (<= (dec (:x a)) (+ (:x b) (:w b)))
-       (>= (+ (:x a) (:w a)) (dec (:x b)))
-       (<= (dec (:y a)) (+ (:y b) (:h b)))
-       (>= (+ (:y a) (:h a)) (dec (:y b)))))
+  (not (or (<= (+ (:x a) (:w a) 2) (:x b))
+           (<= (+ (:x b) (:w b) 2) (:x a))
+           (<= (+ (:y a) (:h a) 2) (:y b))
+           (<= (+ (:y b) (:h b) 2) (:y a)))))
+
+(defn- pos-in-room?
+  [[px py] {:keys [x y w h]}]
+  (and (<= x px) (< px (+ x w))
+       (<= y py) (< py (+ y h))))
+
+(defn- pos-in-any-room?
+  [pos rooms]
+  (boolean (some #(pos-in-room? pos %) rooms)))
+
+(defn- room-clear-of-walkables?
+  "Returns true if no tile inside candidate room or its 1-tile surrounding border is walkable."
+  [tiles {:keys [x y w h]}]
+  (not-any? (fn [pos]
+              (:tile/walkable? (get tiles pos)))
+            (for [rx (range (dec x) (+ x w 1))
+                  ry (range (dec y) (+ y h 1))]
+              [rx ry])))
 
 (defn- carve-room
   [tiles {:keys [x y w h]}]
@@ -92,23 +111,134 @@
                 ry (range y (+ y h))]
             [rx ry])))
 
-(defn- carve-h-tunnel
-  [tiles x1 x2 y]
-  (reduce (fn [acc x]
-            (assoc acc [x y] floor-tile))
-          tiles
-          (range (min x1 x2) (inc (max x1 x2)))))
+(defn- tile-walkable-with-extra?
+  [tiles extra-pos pos]
+  (or (= pos extra-pos)
+      (boolean (:tile/walkable? (get tiles pos)))))
 
-(defn- carve-v-tunnel
-  [tiles y1 y2 x]
-  (reduce (fn [acc y]
-            (assoc acc [x y] floor-tile))
+(defn- creates-illegal-2x2?
+  "Returns true if making pos (outside all rooms) walkable would complete any 2x2
+  block of walkable tiles (preventing 2-wide corridors and corridors stuck to rooms)."
+  [tiles extra-pos [x y]]
+  (let [x (long x)
+        y (long y)]
+    (boolean
+     (or (and (tile-walkable-with-extra? tiles extra-pos [(dec x) (dec y)])
+              (tile-walkable-with-extra? tiles extra-pos [x (dec y)])
+              (tile-walkable-with-extra? tiles extra-pos [(dec x) y]))
+         (and (tile-walkable-with-extra? tiles extra-pos [x (dec y)])
+              (tile-walkable-with-extra? tiles extra-pos [(inc x) (dec y)])
+              (tile-walkable-with-extra? tiles extra-pos [(inc x) y]))
+         (and (tile-walkable-with-extra? tiles extra-pos [(dec x) y])
+              (tile-walkable-with-extra? tiles extra-pos [(dec x) (inc y)])
+              (tile-walkable-with-extra? tiles extra-pos [x (inc y)]))
+         (and (tile-walkable-with-extra? tiles extra-pos [(inc x) y])
+              (tile-walkable-with-extra? tiles extra-pos [x (inc y)])
+              (tile-walkable-with-extra? tiles extra-pos [(inc x) (inc y)]))))))
+
+(defn- room-doorway-candidates
+  "Returns legal perimeter doorway positions immediately outside room's walls."
+  [tiles width height {:keys [x y w h]}]
+  (let [candidates (concat (for [rx (range x (+ x w))] [rx (dec y)])
+                           (for [rx (range x (+ x w))] [rx (+ y h)])
+                           (for [ry (range y (+ y h))] [(dec x) ry])
+                           (for [ry (range y (+ y h))] [(+ x w) ry]))]
+    (vec
+     (filter (fn [[px py :as pos]]
+               (and (<= 1 px (- width 2))
+                    (<= 1 py (- height 2))
+                    (not (creates-illegal-2x2? tiles nil pos))))
+             candidates))))
+
+(defn- reconstruct-path
+  [came-from end-pos]
+  (loop [cur end-pos
+         acc (list end-pos)]
+    (if-let [prev (get came-from cur)]
+      (recur prev (conj acc prev))
+      (vec acc))))
+
+(defn- find-clean-corridor
+  "Finds a 1-tile-wide corridor path between room-a and room-b using Dijkstra's
+  algorithm, forbidding any step that creates an illegal 2x2 walkable block."
+  [tiles rooms width height room-a room-b]
+  (let [starts (room-doorway-candidates tiles width height room-a)
+        goals (set (room-doorway-candidates tiles width height room-b))]
+    (when (and (seq starts) (seq goals))
+      (let [init-queue (into (sorted-set)
+                             (map-indexed (fn [idx pos] [0 idx pos nil]) starts))
+            init-dist (into {} (map (fn [pos] [pos 0]) starts))]
+        (loop [queue init-queue
+               dist init-dist
+               came-from {}
+               seq-id (count starts)]
+          (if (empty? queue)
+            nil
+            (let [[cost _ cur-pos prev-dir :as entry] (first queue)
+                  rest-q (disj queue entry)]
+              (if (contains? goals cur-pos)
+                (reconstruct-path came-from cur-pos)
+                (if (> cost (get dist cur-pos Long/MAX_VALUE))
+                  (recur rest-q dist came-from seq-id)
+                  (let [[cx cy] cur-pos
+                        prev-pos (get came-from cur-pos)
+                        nbrs [[(inc cx) cy :east]
+                              [(dec cx) cy :west]
+                              [cx (inc cy) :south]
+                              [cx (dec cy) :north]]
+                        {:keys [q d cf sid]}
+                        (reduce
+                         (fn [{:keys [q d cf sid] :as acc} [nx ny ndir]]
+                           (let [npos [nx ny]]
+                             (if (and (<= 1 nx (- width 2))
+                                      (<= 1 ny (- height 2))
+                                      (not= npos prev-pos)
+                                      (not (pos-in-any-room? npos rooms))
+                                      (not (creates-illegal-2x2? tiles cur-pos npos)))
+                               (let [existing-floor? (:tile/walkable? (get tiles npos))
+                                     step-cost (cond
+                                                 existing-floor? 1
+                                                 (or (nil? prev-dir) (= prev-dir ndir)) 3
+                                                 :else 5)
+                                     ncost (+ cost step-cost)]
+                                 (if (< ncost (get d npos Long/MAX_VALUE))
+                                   {:q (conj q [ncost sid npos ndir])
+                                    :d (assoc d npos ncost)
+                                    :cf (assoc cf npos cur-pos)
+                                    :sid (inc sid)}
+                                   acc))
+                               acc)))
+                         {:q rest-q :d dist :cf came-from :sid seq-id}
+                         nbrs)]
+                    (recur q d cf sid)))))))))))
+
+(defn- carve-validated-corridor
+  "Carves path into tiles, verifying sequentially that no illegal 2x2 walkable
+  block is introduced. Returns updated tiles or nil if invalid."
+  [tiles path]
+  (reduce (fn [acc pos]
+            (if (:tile/walkable? (get acc pos))
+              acc
+              (if (creates-illegal-2x2? acc nil pos)
+                (reduced nil)
+                (assoc acc pos floor-tile))))
           tiles
-          (range (min y1 y2) (inc (max y1 y2)))))
+          path))
+
+(defn- manhattan-dist
+  [[x1 y1] [x2 y2]]
+  (+ (Math/abs (long (- x1 x2)))
+     (Math/abs (long (- y1 y2)))))
+
+(defn- nearest-room
+  [candidate rooms]
+  (let [c-center (room-center candidate)]
+    (apply min-key #(manhattan-dist c-center (room-center %)) rooms)))
 
 (defn generate-rooms-dungeon
-  "Deterministic room-and-corridor dungeon generator using the engine RNG.
-  Returns [level-map metadata next-rng]."
+  "Deterministic ADOM-inspired room-and-corridor dungeon generator using the engine RNG.
+  Guarantees rooms are separated by at least 2 wall tiles and all corridors are strictly
+  1 tile wide without grazing room walls. Returns [level-map metadata next-rng]."
   [rng-state {:keys [level-id width height max-rooms min-room-size max-room-size]
               :or {level-id :dungeon-1
                    width 32
@@ -120,15 +250,18 @@
                                :level-kind :dungeon
                                :width width
                                :height height
-                               :default-tile wall-tile})]
+                               :default-tile wall-tile})
+        eff-min-w (min min-room-size (max 3 (- width 2)))
+        eff-min-h (min min-room-size (max 3 (- height 2)))
+        eff-max-w (max eff-min-w (min max-room-size (- width 2)))
+        eff-max-h (max eff-min-h (min max-room-size (- height 2)))]
     (loop [attempts 0
            rooms []
            tiles (:level/tiles base)
            cur-rng rng-state]
-      (if (or (>= (count rooms) max-rooms) (>= attempts (* 4 max-rooms)))
+      (if (or (>= (count rooms) max-rooms) (>= attempts (* 8 max-rooms)))
         (let [rooms (if (empty? rooms)
-                      [{:x 1 :y 1 :w (max 3 (min min-room-size (- width 2)))
-                        :h (max 3 (min min-room-size (- height 2)))}]
+                      [{:x 1 :y 1 :w eff-min-w :h eff-min-h}]
                       rooms)
               tiles (if (= tiles (:level/tiles base))
                       (carve-room tiles (first rooms))
@@ -143,32 +276,24 @@
             :spawn-pos spawn-pos
             :stairs-down-pos stairs-pos}
            cur-rng])
-        (let [[w r1] (rng/next-range cur-rng min-room-size (min max-room-size (- width 2)))
-              [h r2] (rng/next-range r1 min-room-size (min max-room-size (- height 2)))
+        (let [[w r1] (rng/next-range cur-rng eff-min-w eff-max-w)
+              [h r2] (rng/next-range r1 eff-min-h eff-max-h)
               [x r3] (rng/next-range r2 1 (- width w 1))
               [y r4] (rng/next-range r3 1 (- height h 1))
               candidate {:x x :y y :w w :h h}]
-          (if (some #(rooms-overlap? candidate %) rooms)
+          (if (or (some #(rooms-too-close? candidate %) rooms)
+                  (not (room-clear-of-walkables? tiles candidate)))
             (recur (inc attempts) rooms tiles r4)
             (let [tiles-with-room (carve-room tiles candidate)
-                  [tiles-connected r5]
-                  (if-let [prev (peek rooms)]
-                    (let [[px py] (room-center prev)
-                          [cx cy] (room-center candidate)
-                          [h-first? r-coin] (rng/next-int r4 2)
-                          carved (if (zero? h-first?)
-                                   (-> tiles-with-room
-                                       (carve-h-tunnel px cx py)
-                                       (carve-v-tunnel py cy cx))
-                                   (-> tiles-with-room
-                                       (carve-v-tunnel py cy px)
-                                       (carve-h-tunnel px cx cy)))]
-                      [carved r-coin])
-                    [tiles-with-room r4])]
-              (recur (inc attempts)
-                     (conj rooms candidate)
-                     tiles-connected
-                     r5))))))))
+                  next-rooms (conj rooms candidate)]
+              (if (empty? rooms)
+                (recur (inc attempts) next-rooms tiles-with-room r4)
+                (let [target-room (nearest-room candidate rooms)
+                      path (find-clean-corridor tiles-with-room next-rooms width height target-room candidate)
+                      carved (when path (carve-validated-corridor tiles-with-room path))]
+                  (if carved
+                    (recur (inc attempts) next-rooms carved r4)
+                    (recur (inc attempts) rooms tiles r4)))))))))))
 
 ;; --- Map Compositing ---
 
