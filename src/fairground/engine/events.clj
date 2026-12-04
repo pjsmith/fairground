@@ -37,7 +37,14 @@
 
    :add-note
    (fn [event {:keys [note]}]
-     (update event :event/notes (fnil conj []) note))})
+     (update event :event/notes (fnil conj []) note))
+
+   :save-life
+   (fn [event interceptor]
+     (assoc event
+            :event/cancelled? true
+            :event/life-saved? true
+            :event/saved-by-item (:source-item-id interceptor)))})
 
 (defn run-interceptors
   "Applies matching declarative interceptors to a proposed event in order.
@@ -63,11 +70,14 @@
              interceptors))))
 
 (defn collect-actor-interceptors
-  "Collects all active interceptors from an actor and its equipped items."
+  "Collects all active interceptors from an actor and its equipped items,
+  tagging item-sourced interceptors with :source-item-id."
   [world-store actor entity-fn]
   (let [own (or (:fairground/interceptors actor) [])
         equipped-ids (or (:fairground/equipped actor) [])
         item-interceptors (->> equipped-ids
                                (keep #(entity-fn world-store %))
-                               (mapcat :fairground/interceptors))]
+                               (mapcat (fn [item]
+                                         (map #(assoc % :source-item-id (:fairground/id item))
+                                              (:fairground/interceptors item)))))]
     (vec (concat own item-interceptors))))

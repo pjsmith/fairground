@@ -40,6 +40,7 @@
                  " ")
             cls (cond
                   (= :remembered vis) "tile tile-remembered"
+                  (:tile/hallucinated? tile) "tile tile-hallucinated"
                   (#{:stairs-down :stairs-up} tile-type) "tile tile-stairs"
                   (= :wall tile-type) "tile tile-wall"
                   :else "tile tile-floor")]
@@ -53,9 +54,17 @@
                     (:event/damage ev) (:event/remaining-hp ev))
     :attack-cancelled (format "Attack negated (%s)." (name (or (:event/reason ev) :resisted)))
     :death "An actor falls!"
+    :life-saved "Your amulet flares brightly and saves your life before crumbling to dust!"
     :pickup "Picked up an item."
     :drop "Dropped an item."
+    :equip "Equipped an item."
+    :unequip "Removed an equipped item."
     :use (format "Used %s." (or (:event/item-name ev) "an item"))
+    :wand-exhausted "The wand crumbles to dust as its last charge is spent."
+    :beam-fired (format "A beam of destruction tears %s!" (name (or (:event/dir ev) :forward)))
+    :status-applied (if (= :hallucinating (:event/status ev))
+                      "Whoa! Reality warps into swirling colors!"
+                      (format "Gained status %s." (name (:event/status ev))))
     :heal (format "Healed %d HP (now %d)." (:event/amount ev) (:event/hp ev))
     :damage (format "Took %d damage (now %d HP)." (:event/amount ev) (:event/hp ev))
     :level-entered (format "Entered %s%s."
@@ -68,6 +77,9 @@
     :ignored (case (:event/reason ev)
                :nothing-to-pickup "Nothing here to pick up."
                :item-not-in-inventory "No such item in inventory."
+               :item-not-wearable "You cannot wear that item."
+               :item-not-equipped "That item is not equipped."
+               :direction-required "Choose a direction to fire that item."
                :no-stairs-down "No downward stairs here."
                :no-stairs-up "No upward stairs here."
                nil)
@@ -159,12 +171,35 @@
           (if (seq inventory)
             [:ul.inventory-list
              (for [item inventory]
-               (let [iid (str (:fairground/id item))]
+               (let [iid (str (:fairground/id item))
+                     charges (:item/charges item)
+                     label (str (:item/display-name item)
+                                (when (:item/equipped? item) " [worn]")
+                                (when (some? charges) (str " (" charges ")")))
+                     wearable? (:item/wearable? item)
+                     equipped? (:item/equipped? item)
+                     needs-dir? (:item/needs-dir? item)]
                  [:li.inv-item
-                  [:span.inv-name (:item/display-name item)]
+                  [:span.inv-name label]
                   [:span.inv-actions
-                   (cmd-button api-origin "Use"
-                               {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\"}")})
+                   (cond
+                     wearable?
+                     (if equipped?
+                       (cmd-button api-origin "Remove"
+                                   {:hx-vals (str "{\"type\":\"unequip\",\"item-id\":\"" iid "\"}")})
+                       (cmd-button api-origin "Wear"
+                                   {:hx-vals (str "{\"type\":\"equip\",\"item-id\":\"" iid "\"}")}))
+
+                     needs-dir?
+                     [:span.zap-dirs
+                      (cmd-button api-origin "N" {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\",\"dir\":\"north\"}") :title "Zap north"})
+                      (cmd-button api-origin "S" {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\",\"dir\":\"south\"}") :title "Zap south"})
+                      (cmd-button api-origin "W" {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\",\"dir\":\"west\"}") :title "Zap west"})
+                      (cmd-button api-origin "E" {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\",\"dir\":\"east\"}") :title "Zap east"})]
+
+                     :else
+                     (cmd-button api-origin "Use"
+                                 {:hx-vals (str "{\"type\":\"use\",\"item-id\":\"" iid "\"}")}))
                    (cmd-button api-origin "Drop"
                                {:hx-vals (str "{\"type\":\"drop\",\"item-id\":\"" iid "\"}")})]]))]
             [:p.muted "(empty)"])]

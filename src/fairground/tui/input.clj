@@ -80,8 +80,17 @@
       (= trimmed ">") {:command/type :descend}
       (= trimmed "<") {:command/type :ascend}
       (contains? move-keys trimmed) {:command/type :move :command/dir (get move-keys trimmed)}
-      (str/starts-with? trimmed "e") {:command/type :use
-                                      :command/item-id (parse-indexed-item-id trimmed "e" inventory)}
+      (or (str/starts-with? trimmed "e") (str/starts-with? trimmed "z"))
+      (let [[head dir-tok] (str/split trimmed #"\s+" 2)
+            prefix (subs head 0 1)
+            dir (when dir-tok (get walk-dir-aliases (str/lower-case (str/trim dir-tok))))]
+        (cond-> {:command/type :use
+                 :command/item-id (parse-indexed-item-id head prefix inventory)}
+          dir (assoc :command/dir dir)))
+      (str/starts-with? trimmed "E") {:command/type :equip
+                                      :command/item-id (parse-indexed-item-id trimmed "E" inventory)}
+      (str/starts-with? trimmed "R") {:command/type :unequip
+                                      :command/item-id (parse-indexed-item-id trimmed "R" inventory)}
       (str/starts-with? trimmed "x") {:command/type :drop
                                       :command/item-id (parse-indexed-item-id trimmed "x" inventory)}
       :else nil)))

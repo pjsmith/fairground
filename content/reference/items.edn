@@ -6,20 +6,53 @@
             "fizzy indigo potion"
             "milky silver potion"
             "glowing crimson potion"
-            "oily obsidian potion"]}
+            "oily obsidian potion"]
+  :wands ["gnarled obsidian wand"
+          "etched copper wand"
+          "carved bone wand"
+          "crystal-tipped wand"
+          "charred oak wand"]
+  :amulets ["silver crescent amulet"
+            "tarnished brass amulet"
+            "jade scarab amulet"
+            "obsidian tear amulet"
+            "amber sun amulet"]}
  :items [{:item/true-kind :potion/healing
           :item/true-name "potion of healing"
+          :item/category :potion
           :item/appearance-pool :potions
           :item/effects [[:heal {:min 6 :max 12}]]}
          {:item/true-kind :potion/healing
           :item/true-name "potion of healing"
+          :item/category :potion
           :item/appearance-pool :potions
           :item/effects [[:heal {:min 6 :max 12}]]}
          {:item/true-kind :potion/poison
           :item/true-name "potion of poison"
+          :item/category :potion
           :item/appearance-pool :potions
           :item/effects [[:damage {:min 3 :max 6}]]}
          {:item/true-kind :potion/water
           :item/true-name "potion of water"
+          :item/category :potion
           :item/fixed-appearance "watery potion"
-          :item/effects []}]}
+          :item/effects []}
+         {:item/true-kind :potion/hallucination
+          :item/true-name "potion of hallucination"
+          :item/category :potion
+          :item/appearance-pool :potions
+          :item/effects [[:apply-status {:status :hallucinating :duration 150}]]}
+         {:item/true-kind :wand/destruction
+          :item/true-name "wand of destruction"
+          :item/category :wand
+          :item/needs-dir? true
+          :item/charges 3
+          :item/appearance-pool :wands
+          :item/effects [[:destroy-beam {:range 8 :damage 12}]]}
+         {:item/true-kind :amulet/life-saving
+          :item/true-name "amulet of life saving"
+          :item/category :amulet
+          :item/wearable? true
+          :item/slot :neck
+          :item/appearance-pool :amulets
+          :fairground/interceptors [{:on :before-death :op :save-life}]}]}

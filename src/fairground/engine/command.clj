@@ -36,6 +36,46 @@
            (:fairground/alive? ent)
            (:fairground/blocks? ent))))))
 
+(defn- resolve-lethal-outcome
+  "Resolves what happens when victim's HP reaches 0.
+  Runs :before-death interceptors (e.g. Amulet of Life Saving): if life is saved,
+  restores full HP, identifies and destroys the saving item, and avoids death."
+  [st victim killer-id op-registry]
+  (let [victim-id (:fairground/id victim)
+        proposed {:event/type :before-death
+                  :event/actor victim-id
+                  :event/by killer-id}
+        interceptors (events/collect-actor-interceptors st victim store/entity)
+        resolved (events/run-interceptors proposed interceptors (or op-registry events/default-ops))]
+    (if (:event/life-saved? resolved)
+      (let [item-id (:event/saved-by-item resolved)
+            item-ent (when item-id (store/entity st item-id))
+            max-hp (or (:fairground/max-hp victim) 20)
+            new-eq (vec (remove #(= item-id %) (or (:fairground/equipped victim) [])))
+            new-inv (vec (remove #(= item-id %) (or (:fairground/inventory victim) [])))
+            known (or (:fairground/known-item-kinds victim) #{})
+            new-known (if-let [tk (:item/true-kind item-ent)] (conj known tk) known)
+            tx-data (vec (concat [[:add victim-id :fairground/hp max-hp]
+                                  [:add victim-id :fairground/alive? true]
+                                  [:add victim-id :fairground/blocks? true]
+                                  [:add victim-id :fairground/equipped new-eq]
+                                  [:add victim-id :fairground/inventory new-inv]
+                                  [:add victim-id :fairground/known-item-kinds new-known]]
+                                 (when item-id (ecs/retract-entity-tx st item-id))))]
+        {:tx-data tx-data
+         :events [{:event/type :life-saved
+                   :event/actor victim-id
+                   :event/item item-id
+                   :event/hp max-hp}]
+         :status-change nil})
+      {:tx-data [[:add victim-id :fairground/hp 0]
+                 [:add victim-id :fairground/alive? false]
+                 [:add victim-id :fairground/blocks? false]]
+       :events [{:event/type :death
+                 :event/actor victim-id
+                 :event/by killer-id}]
+       :status-change (when (:fairground/player? victim) :lost)})))
+
 (defn- resolve-attack
   [st rng-state attacker target element op-registry]
   (let [base-atk (or (:fairground/attack attacker) 1)
@@ -61,23 +101,22 @@
             new-hp (max 0 (- (or (:fairground/hp target) 1) damage))
             killed? (zero? new-hp)
             target-id (:fairground/id target)
-            tx-data (cond-> [[:add target-id :fairground/hp new-hp]]
-                      killed? (conj [:add target-id :fairground/alive? false]
-                                    [:add target-id :fairground/blocks? false]))
-            evts (cond-> [{:event/type :attack
-                           :event/attacker (:fairground/id attacker)
-                           :event/target target-id
-                           :event/element (:event/element resolved)
-                           :event/damage damage
-                           :event/remaining-hp new-hp}]
-                   killed? (conj {:event/type :death
-                                  :event/actor target-id
-                                  :event/by (:fairground/id attacker)}))]
-        {:tx-data tx-data
-         :rng next-rng
-         :events evts
-         :status-change (when (and killed? (:fairground/player? target))
-                          :lost)}))))
+            atk-evt {:event/type :attack
+                     :event/attacker (:fairground/id attacker)
+                     :event/target target-id
+                     :event/element (:event/element resolved)
+                     :event/damage damage
+                     :event/remaining-hp new-hp}]
+        (if killed?
+          (let [lethal (resolve-lethal-outcome st target (:fairground/id attacker) op-registry)]
+            {:tx-data (:tx-data lethal)
+             :rng next-rng
+             :events (into [atk-evt] (:events lethal))
+             :status-change (:status-change lethal)})
+          {:tx-data [[:add target-id :fairground/hp new-hp]]
+           :rng next-rng
+           :events [atk-evt]
+           :status-change nil})))))
 
 (defn- items-at
   [st level-id pos]
@@ -88,8 +127,67 @@
           (= level-id (:fairground/level ent))
           (= pos (:fairground/pos ent))))))
 
+(defn- beam-positions
+  "Traces up to max-range positions from origin in dir, stopping before the outer map border."
+  [level-map origin dir max-range]
+  (when-let [delta (get direction-deltas dir)]
+    (let [w (:level/width level-map)
+          h (:level/height level-map)]
+      (loop [step 1
+             pos (add-pos origin delta)
+             acc []]
+        (let [[x y] pos]
+          (if (or (> step max-range)
+                  (not (<= 1 x (- w 2)))
+                  (not (<= 1 y (- h 2))))
+            acc
+            (recur (inc step) (add-pos pos delta) (conj acc pos))))))))
+
+(defn- apply-destroy-beam
+  [st level-map actor dir params op-registry]
+  (let [max-range (or (:range params) 8)
+        damage (or (:damage params) 12)
+        level-id (:fairground/level actor)
+        actor-id (:fairground/id actor)
+        pts (beam-positions level-map (:fairground/pos actor) dir max-range)]
+    (reduce (fn [{:keys [tx-data events status-change destroyed-count]} pos]
+              (let [tile (fg-map/tile-at level-map pos)
+                    wall? (and tile (not (:tile/walkable? tile)))
+                    tile-tx (if wall?
+                              (fg-map/mutate-tile-tx level-id pos {:tile/type :floor
+                                                                   :tile/walkable? true
+                                                                   :tile/opaque? false})
+                              [])
+                    victim (living-blocking-actor-at st level-id pos actor-id)
+                    victim-res (when victim
+                                 (let [new-hp (max 0 (- (or (:fairground/hp victim) 1) damage))
+                                       hit-evt {:event/type :damage
+                                                :event/actor (:fairground/id victim)
+                                                :event/amount damage
+                                                :event/hp new-hp}]
+                                   (if (zero? new-hp)
+                                     (let [lethal (resolve-lethal-outcome st victim actor-id op-registry)]
+                                       {:tx-data (:tx-data lethal)
+                                        :events (into [hit-evt] (:events lethal))
+                                        :status-change (:status-change lethal)})
+                                     {:tx-data [[:add (:fairground/id victim) :fairground/hp new-hp]]
+                                      :events [hit-evt]
+                                      :status-change nil})))]
+                {:tx-data (into (into tx-data tile-tx) (:tx-data victim-res))
+                 :events (into events (:events victim-res))
+                 :status-change (or (:status-change victim-res) status-change)
+                 :destroyed-count (if wall? (inc destroyed-count) destroyed-count)}))
+            {:tx-data []
+             :events [{:event/type :beam-fired
+                       :event/actor actor-id
+                       :event/dir dir
+                       :event/positions pts}]
+             :status-change nil
+             :destroyed-count 0}
+            pts)))
+
 (defn- apply-item-effects
-  [actor rng-state effects]
+  [{:keys [store level-map actor dir current-tick op-registry]} rng-state effects]
   (reduce (fn [{:keys [hp tx-data rng events status-change]} [op params]]
             (case op
               :heal
@@ -112,21 +210,49 @@
                                      (rng/next-range rng (:min params) (:max params))
                                      [(or (:amount params) 3) rng])
                     new-hp (max 0 (- hp amt))
-                    killed? (zero? new-hp)]
-                {:hp new-hp
-                 :tx-data (cond-> (conj tx-data [:add (:fairground/id actor) :fairground/hp new-hp])
-                            killed? (conj [:add (:fairground/id actor) :fairground/alive? false]
-                                          [:add (:fairground/id actor) :fairground/blocks? false]))
-                 :rng next-rng
-                 :events (cond-> (conj events {:event/type :damage
-                                               :event/actor (:fairground/id actor)
-                                               :event/amount amt
-                                               :event/hp new-hp})
-                           killed? (conj {:event/type :death
-                                          :event/actor (:fairground/id actor)}))
-                 :status-change (if (and killed? (:fairground/player? actor))
-                                  :lost
-                                  status-change)})
+                    dmg-evt {:event/type :damage
+                             :event/actor (:fairground/id actor)
+                             :event/amount amt
+                             :event/hp new-hp}]
+                (if (zero? new-hp)
+                  (let [lethal (resolve-lethal-outcome store actor (:fairground/id actor) op-registry)]
+                    {:hp (if (some #(= :life-saved (:event/type %)) (:events lethal))
+                           (or (:fairground/max-hp actor) 20)
+                           0)
+                     :tx-data (into tx-data (:tx-data lethal))
+                     :rng next-rng
+                     :events (into (conj events dmg-evt) (:events lethal))
+                     :status-change (or (:status-change lethal) status-change)})
+                  {:hp new-hp
+                   :tx-data (conj tx-data [:add (:fairground/id actor) :fairground/hp new-hp])
+                   :rng next-rng
+                   :events (conj events dmg-evt)
+                   :status-change status-change}))
+
+              :apply-status
+              (let [status-kw (:status params)
+                    duration (or (:duration params) 100)
+                    until-tick (+ (or current-tick 0) duration)
+                    existing (vec (remove #(= status-kw (:status/type %))
+                                          (or (:fairground/statuses actor) [])))
+                    updated (conj existing {:status/type status-kw
+                                            :status/until-tick until-tick})]
+                {:hp hp
+                 :tx-data (conj tx-data [:add (:fairground/id actor) :fairground/statuses updated])
+                 :rng rng
+                 :events (conj events {:event/type :status-applied
+                                       :event/actor (:fairground/id actor)
+                                       :event/status status-kw
+                                       :event/until-tick until-tick})
+                 :status-change status-change})
+
+              :destroy-beam
+              (let [beam-res (apply-destroy-beam store level-map actor dir params op-registry)]
+                {:hp hp
+                 :tx-data (into tx-data (:tx-data beam-res))
+                 :rng rng
+                 :events (into events (:events beam-res))
+                 :status-change (or (:status-change beam-res) status-change)})
 
               {:hp hp :tx-data tx-data :rng rng :events events :status-change status-change}))
           {:hp (or (:fairground/hp actor) 1)
@@ -139,7 +265,7 @@
 (defn execute-command
   "Executes a single atomic actor command against the current world store and live level map.
   Returns {:tx-data [...] :rng next-rng :events [...] :status-change kw-or-nil :action-cost int}."
-  [{:keys [store level-map rng op-registry dev-command-handler]}
+  [{:keys [store level-map rng current-tick op-registry dev-command-handler]}
    {:command/keys [type actor dir target element item-id] :as command}]
   (let [actor-ent (store/entity store actor)
         cost (sched/action-cost command)]
@@ -198,8 +324,10 @@
       (let [inv (vec (or (:fairground/inventory actor-ent) []))
             chosen-id (or item-id (first inv))]
         (if (and chosen-id (some #(= chosen-id %) inv))
-          (let [new-inv (vec (remove #(= chosen-id %) inv))]
+          (let [new-inv (vec (remove #(= chosen-id %) inv))
+                new-eq (vec (remove #(= chosen-id %) (or (:fairground/equipped actor-ent) [])))]
             {:tx-data [[:add actor :fairground/inventory new-inv]
+                       [:add actor :fairground/equipped new-eq]
                        [:add chosen-id :fairground/level (:fairground/level actor-ent)]
                        [:add chosen-id :fairground/pos (:fairground/pos actor-ent)]]
              :rng rng
@@ -212,35 +340,118 @@
            :status-change nil
            :action-cost 0}))
 
+      (= type :equip)
+      (let [inv (vec (or (:fairground/inventory actor-ent) []))
+            chosen-id (or item-id (first inv))
+            item-ent (when (and chosen-id (some #(= chosen-id %) inv))
+                       (store/entity store chosen-id))]
+        (cond
+          (nil? item-ent)
+          {:tx-data []
+           :rng rng
+           :events [{:event/type :ignored :event/reason :item-not-in-inventory}]
+           :status-change nil
+           :action-cost 0}
+
+          (not (:item/wearable? item-ent))
+          {:tx-data []
+           :rng rng
+           :events [{:event/type :ignored :event/reason :item-not-wearable}]
+           :status-change nil
+           :action-cost 0}
+
+          :else
+          (let [slot (:item/slot item-ent)
+                cur-eq (vec (or (:fairground/equipped actor-ent) []))
+                filtered-eq (if slot
+                              (vec (remove (fn [eid]
+                                             (or (= eid chosen-id)
+                                                 (= slot (:item/slot (store/entity store eid)))))
+                                           cur-eq))
+                              (vec (remove #(= % chosen-id) cur-eq)))
+                new-eq (conj filtered-eq chosen-id)]
+            {:tx-data [[:add actor :fairground/equipped new-eq]]
+             :rng rng
+             :events [{:event/type :equip
+                       :event/actor actor
+                       :event/item chosen-id}]
+             :status-change nil
+             :action-cost cost})))
+
+      (= type :unequip)
+      (let [cur-eq (vec (or (:fairground/equipped actor-ent) []))
+            chosen-id (or item-id (first cur-eq))]
+        (if (and chosen-id (some #(= chosen-id %) cur-eq))
+          (let [new-eq (vec (remove #(= chosen-id %) cur-eq))]
+            {:tx-data [[:add actor :fairground/equipped new-eq]]
+             :rng rng
+             :events [{:event/type :unequip
+                       :event/actor actor
+                       :event/item chosen-id}]
+             :status-change nil
+             :action-cost cost})
+          {:tx-data []
+           :rng rng
+           :events [{:event/type :ignored :event/reason :item-not-equipped}]
+           :status-change nil
+           :action-cost 0}))
+
       (= type :use)
       (let [inv (vec (or (:fairground/inventory actor-ent) []))
             chosen-id (or item-id (first inv))
             item-ent (when (and chosen-id (some #(= chosen-id %) inv))
                        (store/entity store chosen-id))]
-        (if item-ent
-          (let [new-inv (vec (remove #(= chosen-id %) inv))
-                true-kind (:item/true-kind item-ent)
-                known (or (:fairground/known-item-kinds actor-ent) #{})
-                new-known (if true-kind (conj known true-kind) known)
-                eff-res (apply-item-effects actor-ent rng (or (:item/effects item-ent) []))
-                tx-data (vec (concat [[:add actor :fairground/inventory new-inv]
-                                      [:add actor :fairground/known-item-kinds new-known]]
-                                     (ecs/retract-entity-tx store chosen-id)
-                                     (:tx-data eff-res)))]
-            {:tx-data tx-data
-             :rng (:rng eff-res)
-             :events (into [{:event/type :use
-                             :event/actor actor
-                             :event/item chosen-id
-                             :event/item-name (or (:item/true-name item-ent) "item")}]
-                           (:events eff-res))
-             :status-change (:status-change eff-res)
-             :action-cost cost})
+        (cond
+          (nil? item-ent)
           {:tx-data []
            :rng rng
            :events [{:event/type :ignored :event/reason :item-not-in-inventory}]
            :status-change nil
-           :action-cost 0}))
+           :action-cost 0}
+
+          (and (:item/needs-dir? item-ent) (nil? (get direction-deltas dir)))
+          {:tx-data []
+           :rng rng
+           :events [{:event/type :ignored :event/reason :direction-required}]
+           :status-change nil
+           :action-cost 0}
+
+          :else
+          (let [charges (:item/charges item-ent)
+                charged? (some? charges)
+                consumed? (or (not charged?) (<= charges 1))
+                new-inv (if consumed?
+                          (vec (remove #(= chosen-id %) inv))
+                          inv)
+                true-kind (:item/true-kind item-ent)
+                known (or (:fairground/known-item-kinds actor-ent) #{})
+                new-known (if true-kind (conj known true-kind) known)
+                eff-res (apply-item-effects {:store store
+                                             :level-map level-map
+                                             :actor actor-ent
+                                             :dir dir
+                                             :current-tick current-tick
+                                             :op-registry op-registry}
+                                            rng
+                                            (or (:item/effects item-ent) []))
+                item-lifecycle-tx (if consumed?
+                                    (into [[:add actor :fairground/inventory new-inv]]
+                                          (ecs/retract-entity-tx store chosen-id))
+                                    [[:add chosen-id :item/charges (dec charges)]])
+                tx-data (vec (concat [[:add actor :fairground/known-item-kinds new-known]]
+                                     item-lifecycle-tx
+                                     (:tx-data eff-res)))
+                base-events (cond-> [{:event/type :use
+                                      :event/actor actor
+                                      :event/item chosen-id
+                                      :event/item-name (or (:item/true-name item-ent) "item")}]
+                              (and charged? consumed?)
+                              (conj {:event/type :wand-exhausted :event/item chosen-id}))]
+            {:tx-data tx-data
+             :rng (:rng eff-res)
+             :events (into base-events (:events eff-res))
+             :status-change (:status-change eff-res)
+             :action-cost cost})))
 
       (= type :descend)
       (let [tile (fg-map/tile-at level-map (:fairground/pos actor-ent))]

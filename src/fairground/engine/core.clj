@@ -395,11 +395,21 @@
         res (cmd/execute-command {:store st
                                   :level-map live-map
                                   :rng action-rng
+                                  :current-tick new-tick
                                   :op-registry (:engine/op-registry game-state)
                                   :dev-command-handler (dev-resolve 'fairground.dev.tools/handle-dev-command)}
                                  (assoc command :command/actor actor-id))
+        actor-before (store/entity st actor-id)
+        active-statuses (:fairground/statuses actor-before)
+        expired-tx (if (seq active-statuses)
+                     (let [remaining (vec (filter #(> (or (:status/until-tick %) Long/MAX_VALUE) new-tick)
+                                                  active-statuses))]
+                       (if (not= (count remaining) (count active-statuses))
+                         [[:add actor-id :fairground/statuses remaining]]
+                         []))
+                     [])
         actor-energy-before (get energy-updates actor-id
-                                 (or (:fairground/energy (store/entity st actor-id)) 0))
+                                 (or (:fairground/energy actor-before) 0))
         actor-energy-after (sched/spend-energy actor-energy-before (:action-cost res))
         energy-tx (into []
                         (map (fn [[aid e]]
@@ -410,7 +420,7 @@
                    [[:add :fairground/clock :world/tick new-tick]
                     [:add (level-entity-id level-id) :level/last-active-tick new-tick]]
                    [])
-        staged-tx (vec (concat clock-tx energy-tx (:tx-data res)))
+        staged-tx (vec (concat clock-tx energy-tx expired-tx (:tx-data res)))
         next-player-id (or (:player-id-change res) (:engine/player-id game-state))
         next-level-id (or (:level-change res) level-id)
         ;; Recompute player's remembered tiles when the player moved or switched bodies

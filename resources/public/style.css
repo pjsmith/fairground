@@ -216,6 +216,21 @@ body {
   color: #334155;
 }
 
+.tile-hallucinated {
+  color: #f472b6;
+  text-shadow: 0 0 6px rgba(244, 114, 182, 0.55);
+}
+
+.zap-dirs {
+  display: inline-flex;
+  gap: 0.15rem;
+}
+
+.zap-dirs button {
+  padding: 0.2rem 0.35rem;
+  font-size: 0.75rem;
+}
+
 .dpad {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

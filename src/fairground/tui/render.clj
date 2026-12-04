@@ -57,9 +57,17 @@
                     (:event/damage ev) (:event/remaining-hp ev))
     :attack-cancelled (format "Attack negated (%s)." (name (or (:event/reason ev) :resisted)))
     :death "An actor falls!"
+    :life-saved "Your amulet flares brightly and saves your life before crumbling to dust!"
     :pickup "Picked up an item."
     :drop "Dropped an item."
+    :equip "Equipped an item."
+    :unequip "Removed an equipped item."
     :use (format "Used %s." (or (:event/item-name ev) "an item"))
+    :wand-exhausted "The wand crumbles to dust as its last charge is spent."
+    :beam-fired (format "A beam of destruction tears %s!" (name (or (:event/dir ev) :forward)))
+    :status-applied (if (= :hallucinating (:event/status ev))
+                      "Whoa! Reality warps into swirling colors!"
+                      (format "Gained status %s." (name (:event/status ev))))
     :heal (format "Healed %d HP (now %d)." (:event/amount ev) (:event/hp ev))
     :damage (format "Took %d damage (now %d HP)." (:event/amount ev) (:event/hp ev))
     :level-entered (format "Entered %s%s."
@@ -72,6 +80,9 @@
     :ignored (case (:event/reason ev)
                :nothing-to-pickup "Nothing here to pick up."
                :item-not-in-inventory "No such item in inventory."
+               :item-not-wearable "You cannot wear that item."
+               :item-not-equipped "That item is not equipped."
+               :direction-required "Specify a direction (e.g. e1 east)."
                :no-stairs-down "No downward stairs here."
                :no-stairs-up "No upward stairs here."
                nil)

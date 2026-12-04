@@ -16,6 +16,8 @@
    :pickup 500
    :drop 500
    :use 800
+   :equip 500
+   :unequip 500
    :descend 1000
    :ascend 1000
    :quit 0})
