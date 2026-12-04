@@ -530,3 +530,26 @@ button:hover {
   overflow-x: auto;
   max-width: 100%;
 }
+
+.dev-possess-link {
+  color: #a855f7;
+  text-decoration: underline;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dev-possess-link:hover {
+  color: var(--text);
+}
+
+.dev-playing-badge {
+  background: #064e3b;
+  color: #a7f3d0;
+  border: 1px solid #10b981;
+  border-radius: 4px;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}

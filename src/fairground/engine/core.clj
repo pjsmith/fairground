@@ -411,22 +411,27 @@
                     [:add (level-entity-id level-id) :level/last-active-tick new-tick]]
                    [])
         staged-tx (vec (concat clock-tx energy-tx (:tx-data res)))
-        ;; Only recompute player's remembered tiles when the player actually moved
-        player-id (:engine/player-id game-state)
-        player-moved? (and (= actor-id player-id)
-                           (some #(= :move (:event/type %)) (:events res)))
+        next-player-id (or (:player-id-change res) (:engine/player-id game-state))
+        next-level-id (or (:level-change res) level-id)
+        ;; Recompute player's remembered tiles when the player moved or switched bodies
+        player-needs-mem? (or (some? (:player-id-change res))
+                              (and (= actor-id next-player-id)
+                                   (some #(= :move (:event/type %)) (:events res))))
         committed-world
-        (if player-moved?
+        (if player-needs-mem?
           (let [staged-world (store/transact st next-tx staged-tx)
-                player-after (store/entity staged-world player-id)]
+                player-after (store/entity staged-world next-player-id)]
             (if (and player-after (:fairground/alive? player-after))
               (let [temp-backend (store/put-store (:engine/backend game-state)
                                                   (:engine/world-store-id game-state)
                                                   staged-world)
-                    p-view (actor-view (assoc game-state :engine/backend temp-backend) player-id)
+                    p-view (actor-view (assoc game-state
+                                              :engine/backend temp-backend
+                                              :engine/active-level next-level-id)
+                                       next-player-id)
                     new-mem (fg-map/update-memory (:fairground/memory player-after) p-view)]
                 (if (not= new-mem (:fairground/memory player-after))
-                  (store/transact st next-tx (conj staged-tx [:add player-id :fairground/memory new-mem]))
+                  (store/transact st next-tx (conj staged-tx [:add next-player-id :fairground/memory new-mem]))
                   staged-world))
               staged-world))
           (store/transact st next-tx staged-tx))
@@ -451,6 +456,8 @@
                :engine/tx next-tx
                :engine/tick new-tick
                :engine/status next-status
+               :engine/player-id next-player-id
+               :engine/active-level next-level-id
                :engine/dev-tainted? dev-tainted?)
         (update :engine/seed-history assoc next-tx (:current-seed next-rng))
         (update :engine/events into (:events res)))))
@@ -746,7 +753,10 @@
                                        (:engine/tx-at-turn game-state)))
           next-backend (store/put-store (:engine/backend game-state)
                                         (:engine/world-store-id game-state)
-                                        past-world)]
+                                        past-world)
+          past-player (first (ecs/find-entities past-world :fairground/player?))
+          past-player-id (or (:fairground/id past-player) (:engine/player-id game-state))
+          past-level-id (or (:fairground/level past-player) (:engine/active-level game-state))]
       (assoc game-state
              :engine/backend next-backend
              :engine/rng past-rng
@@ -756,5 +766,7 @@
              :engine/turn target-turn
              :engine/tick past-tick
              :engine/status :running
+             :engine/player-id past-player-id
+             :engine/active-level past-level-id
              :engine/command-log (subvec (:engine/command-log game-state) 0 target-turn)
              :engine/events [{:event/type :rewound :event/turn target-turn :event/tx target-tx}]))))

@@ -68,6 +68,7 @@
                              (format " (%d ticks elapsed while away)" (:event/catchup-ticks ev))
                              ""))
     :quit "Farewell, adventurer."
+    :dev/possess (format "Switched control to %s." (or (:event/target-name ev) "another actor"))
     :ignored (case (:event/reason ev)
                :nothing-to-pickup "Nothing here to pick up."
                :item-not-in-inventory "No such item in inventory."

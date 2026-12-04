@@ -101,7 +101,27 @@
               (is (= "fairground:dev-changed" (get-in post-resp [:headers "HX-Trigger"])))
               (is (= "fairground:world-changed" (get-in cmd-resp [:headers "HX-Trigger"])))
               (is (= 77 hp-after-dev))
-              (is (some #(= :web/request (:event %)) (log-entries))))
+              (is (some #(= :web/request (:event %)) (log-entries)))
+              ;; Possess an NPC via Dev Tools link & POST /dev/command, play as it, then rewind back
+              (let [npc (->> (store/entities (engine/world-store @state-atom))
+                             (filter #(and (= :npc (:fairground/kind %)) (:fairground/alive? %)))
+                             first)
+                    npc-id (:fairground/id npc)
+                    possess-resp (handler {:request-method :post
+                                           :uri "/dev/command"
+                                           :body (str "type=dev/possess&entity=" npc-id)})
+                    after-possess @state-atom
+                    vm-as-npc (engine/view-model after-possess)
+                    rewound-to-0 (engine/rewind-to-turn after-possess 0)]
+                (is (str/includes? (:body panel-resp) "class=\"dev-possess-link\""))
+                (is (str/includes? (:body panel-resp) ">Play as</a>"))
+                (is (= 200 (:status possess-resp)))
+                (is (= npc-id (:engine/player-id after-possess)))
+                (is (= npc-id (get-in vm-as-npc [:player :fairground/id])))
+                (is (true? (:fairground/player? (store/entity (engine/world-store after-possess) npc-id))))
+                (is (false? (:fairground/player? (store/entity (engine/world-store after-possess) player-id))))
+                ;; Rewinding back to turn 0 restores original player body
+                (is (= player-id (:engine/player-id rewound-to-0)))))
             ;; Embedded dev server for TUI
             (let [srv (start-dev-srv! (atom g0) {:port 0})]
               (try

@@ -359,11 +359,15 @@
 
         [:h3 "All World Entities (" (count all-entities) ")"]
         [:table.dev-table
-         [:thead [:tr [:th "ID"] [:th "Kind"] [:th "Name"] [:th "Pos"] [:th "HP"] [:th "Speed"] [:th "Attributes"]]]
+         [:thead [:tr [:th "ID"] [:th "Kind"] [:th "Name"] [:th "Control"] [:th "Pos"] [:th "HP"] [:th "Speed"] [:th "Attributes"]]]
          [:tbody
           (for [ent all-entities]
             (let [eid (:fairground/id ent)
                   pos (:fairground/pos ent)
+                  is-player? (boolean (:fairground/player? ent))
+                  can-possess? (and (:fairground/actor? ent)
+                                    (:fairground/alive? ent)
+                                    (not is-player?))
                   on-active-map? (and (vector? pos)
                                       (= 2 (count pos))
                                       (or (= active-level (:fairground/level ent))
@@ -384,6 +388,21 @@
                    [:code (str eid)]])]
                [:td (pr-str (:fairground/kind ent))]
                [:td (or (:fairground/name ent) (:item/true-name ent) (:item/unidentified-name ent) "-")]
+               [:td
+                (cond
+                  is-player?
+                  [:span.dev-playing-badge "Playing"]
+
+                  can-possess?
+                  [:a.dev-possess-link {:href "#"
+                                        :hx-post "/dev/command"
+                                        :hx-vals (str "{\"type\":\"dev/possess\",\"entity\":\"" (str eid) "\"}")
+                                        :hx-target "#dev-tools-panel"
+                                        :hx-swap "outerHTML"
+                                        :title (str "Switch control to " (or (:fairground/name ent) eid))}
+                   "Play as"]
+
+                  :else "-")]
                [:td (pr-str pos)]
                [:td (if (:fairground/hp ent)
                       (str (:fairground/hp ent) "/" (:fairground/max-hp ent))

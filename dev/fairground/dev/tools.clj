@@ -8,6 +8,7 @@
             [fairground.engine.core :as engine]
             [fairground.engine.ecs :as ecs]
             [fairground.engine.map :as fg-map]
+            [fairground.engine.scheduler :as sched]
             [fairground.engine.store :as store]))
 
 (defn handle-dev-command
@@ -97,6 +98,52 @@
        :events [{:event/type :ignored :event/reason :dev-invalid-pos :event/pos pos}]
        :status-change nil
        :action-cost 0})
+
+    :dev/possess
+    (let [target (store/entity store entity)
+          old-id (:fairground/id actor)]
+      (cond
+        (nil? target)
+        {:tx-data []
+         :rng rng
+         :events [{:event/type :ignored :event/reason :dev-target-missing :event/entity entity}]
+         :status-change nil
+         :action-cost 0}
+
+        (not (and (:fairground/actor? target) (:fairground/alive? target)))
+        {:tx-data []
+         :rng rng
+         :events [{:event/type :ignored :event/reason :dev-target-not-living-actor :event/entity entity}]
+         :status-change nil
+         :action-cost 0}
+
+        (= old-id entity)
+        {:tx-data []
+         :rng rng
+         :events [{:event/type :dev/possess :event/from old-id :event/to entity}]
+         :status-change nil
+         :action-cost 0
+         :dev-tainted? true}
+
+        :else
+        (let [tx (cond-> [[:add old-id :fairground/player? false]
+                          [:add old-id :fairground/energy (dec sched/action-threshold)]
+                          [:add entity :fairground/player? true]
+                          [:add entity :fairground/energy sched/action-threshold]]
+                   (nil? (:fairground/inventory target)) (conj [:add entity :fairground/inventory []])
+                   (nil? (:fairground/known-item-kinds target)) (conj [:add entity :fairground/known-item-kinds #{}])
+                   (nil? (:fairground/memory target)) (conj [:add entity :fairground/memory {}]))]
+          {:tx-data tx
+           :rng rng
+           :events [{:event/type :dev/possess
+                     :event/from old-id
+                     :event/to entity
+                     :event/target-name (:fairground/name target)}]
+           :status-change :running
+           :player-id-change entity
+           :level-change (:fairground/level target)
+           :action-cost 0
+           :dev-tainted? true})))
 
     {:tx-data []
      :rng rng
