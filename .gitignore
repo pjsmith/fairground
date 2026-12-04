@@ -3,6 +3,7 @@
 .nrepl-port
 .calva/
 .clj-kondo/
+.eastwood
 target/
 classes/
 .DS_Store
