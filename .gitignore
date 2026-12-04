@@ -1,1 +1,8 @@
 *~
+.cpcache/
+.nrepl-port
+.calva/
+.clj-kondo/
+target/
+classes/
+.DS_Store
