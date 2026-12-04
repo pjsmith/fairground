@@ -1,0 +1,10 @@
+{:player {:fairground/name "Wanderer"
+          :fairground/hp 28
+          :fairground/max-hp 28
+          :fairground/attack 5
+          :fairground/speed 100
+          :fairground/vision-radius 7}
+ :level-config {:level-id :dungeon-1
+                :width 36
+                :height 18
+                :max-rooms 7}}

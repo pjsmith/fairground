@@ -131,6 +131,65 @@
                          npc-def)]
           (recur (rest remaining) next-avail (conj npcs npc) r2))))))
 
+(defn- spawn-items
+  [rng-state content level-id level-map occupied-positions appearance-map]
+  (let [item-defs (or (:items content) [])
+        walkable-positions (->> (:level/tiles level-map)
+                                (filter (fn [[pos tile]]
+                                          (and (:tile/walkable? tile)
+                                               (not (contains? occupied-positions pos)))))
+                                (map first)
+                                (sort)
+                                vec)]
+    (loop [remaining item-defs
+           avail walkable-positions
+           items []
+           cur-rng rng-state]
+      (if (or (empty? remaining) (empty? avail))
+        [items cur-rng]
+        (let [item-def (first remaining)
+              [idx r1] (rng/next-int cur-rng (count avail))
+              pos (nth avail idx)
+              next-avail (into (subvec avail 0 idx) (subvec avail (inc idx)))
+              [eid r2] (rng/next-uuid r1)
+              true-kind (:item/true-kind item-def)
+              unid-name (or (get appearance-map true-kind)
+                            (:item/unidentified-name item-def)
+                            "mysterious item")
+              item (merge {:fairground/id eid
+                           :fairground/kind :item
+                           :fairground/level level-id
+                           :fairground/pos pos
+                           :item/buc :uncursed}
+                          item-def
+                          {:item/unidentified-name unid-name})]
+          (recur (rest remaining) next-avail (conj items item) r2))))))
+
+(defn- assign-appearances
+  "Deterministically maps each unique :item/true-kind to a randomized unidentified appearance
+  from (:appearances content) using the run RNG."
+  [rng-state content]
+  (let [kinds (->> (:items content)
+                   (keep :item/true-kind)
+                   distinct
+                   (sort-by str)
+                   vec)
+        pool (vec (or (:appearances content) []))]
+    (loop [remaining kinds
+           avail pool
+           mapping {}
+           cur-rng rng-state]
+      (if (or (empty? remaining) (empty? avail))
+        [mapping cur-rng]
+        (let [[idx r1] (rng/next-int cur-rng (count avail))
+              chosen (nth avail idx)
+              next-avail (into (subvec avail 0 idx) (subvec avail (inc idx)))]
+          (recur (rest remaining) next-avail (assoc mapping (first remaining) chosen) r1))))))
+
+(defn- depth->level-id
+  [depth]
+  (keyword (str "dungeon-" depth)))
+
 (defn new-game
   "Initializes a new Fairground game state using a physical StoreBackend hosting
   isolated :world and :prefs logical stores."
@@ -155,7 +214,8 @@
         rng0 (rng/init-rng {:seed seed
                             :game-version game-version
                             :content-hash c-hash})
-        [generated-map meta-info rng1] (fg-map/generate-rooms-dungeon rng0 level-config)
+        [appearance-map rng0'] (assign-appearances rng0 resolved-content)
+        [generated-map meta-info rng1] (fg-map/generate-rooms-dungeon rng0' level-config)
         level-id (:level/id generated-map)
         [player-id rng2] (rng/next-uuid rng1)
         player-pos (:spawn-pos meta-info)
@@ -180,9 +240,14 @@
                        :fairground/memory {}}
                       (:player resolved-content))
         [npcs rng3] (spawn-npcs rng2 resolved-content level-id generated-map #{player-pos})
+        npc-positions (into #{player-pos} (map :fairground/pos npcs))
+        [items rng4] (spawn-items rng3 resolved-content level-id generated-map npc-positions appearance-map)
         level-ent {:fairground/id (level-entity-id level-id)
                    :fairground/kind :level
                    :fairground/level-id level-id
+                   :level/depth 1
+                   :level/spawn-pos player-pos
+                   :level/stairs-down-pos (:stairs-down-pos meta-info)
                    :fairground/level-map generated-map
                    :level/last-active-tick 0}
         clock-ent {:fairground/id :fairground/clock
@@ -191,7 +256,8 @@
         initial-tx (concat (ecs/upsert-entity-tx clock-ent)
                            (ecs/upsert-entity-tx level-ent)
                            (ecs/upsert-entity-tx player)
-                           (mapcat ecs/upsert-entity-tx npcs))
+                           (mapcat ecs/upsert-entity-tx npcs)
+                           (mapcat ecs/upsert-entity-tx items))
         world0 (store/transact base-world 0 initial-tx)
         ;; Compute initial player memory and persist at tx 0
         temp-backend (store/put-store phys-backend world-store-id world0)
@@ -201,12 +267,13 @@
         initial-memory (fg-map/update-memory {} initial-view)
         world0-with-mem (store/transact world0 0 [[:add player-id :fairground/memory initial-memory]])
         final-backend (store/put-store phys-backend world-store-id world0-with-mem)
-        rng-ready (rng/advance-seed rng3 world0-with-mem 0)]
+        rng-ready (rng/advance-seed rng4 world0-with-mem 0)]
     {:engine/version game-version
      :engine/initial-seed (str seed)
      :engine/content resolved-content
      :engine/content-hash c-hash
      :engine/level-config level-config
+     :engine/appearance-map appearance-map
      :engine/op-registry (or op-registry events/default-ops)
      :engine/backend final-backend
      :engine/world-store-id world-store-id
@@ -314,32 +381,6 @@
                                                 rng-after-ai)]
             (recur next-state)))))))
 
-(defn step-turn
-  "Executes one player command (1 atomic tx) and then advances all ready NPCs
-  via the variable-speed energy/tick scheduler (each NPC action committing its own
-  atomic tx) until the player is ready to act again."
-  [game-state player-command]
-  (if (not= :running (:engine/status game-state))
-    game-state
-    (let [state-at-player (advance-npcs-until-player (assoc game-state :engine/events []))
-          st (world-store state-at-player)
-          actors (living-level-actors st (:engine/active-level state-at-player))
-          sched-res (or (sched/next-ready-actor actors)
-                        {:actor-id (:engine/player-id state-at-player)
-                         :ticks-elapsed 0
-                         :energy-updates {}})
-          after-player (commit-actor-action state-at-player
-                                            (:engine/player-id state-at-player)
-                                            player-command
-                                            sched-res
-                                            nil)
-          after-npcs (advance-npcs-until-player after-player)
-          next-turn (inc (:engine/turn game-state))]
-      (-> after-npcs
-          (assoc :engine/turn next-turn)
-          (update :engine/tx-at-turn assoc next-turn (:engine/tx after-npcs))
-          (update :engine/command-log conj (dissoc player-command :command/actor))))))
-
 (defn enter-level
   "Transitions the player to target-level-id and runs deterministic off-level
   catch-up simulation on target-level-id based on elapsed :world/tick since
@@ -369,7 +410,8 @@
           tx-data (concat [[:add (level-entity-id prev-level-id) :level/last-active-tick current-tick]
                            [:add (level-entity-id target-level-id) :level/last-active-tick current-tick]
                            [:add player-id :fairground/level target-level-id]
-                           [:add player-id :fairground/pos target-pos]]
+                           [:add player-id :fairground/pos target-pos]
+                           [:add player-id :fairground/memory {}]]
                           catchup-tx)
           next-tx (inc (:engine/tx game-state))
           committed (store/transact st next-tx tx-data)
@@ -387,15 +429,118 @@
                                        :event/level target-level-id
                                        :event/catchup-ticks elapsed})))))
 
+(defn step-turn
+  "Executes one player command (1 atomic tx) and then advances all ready NPCs
+  via the variable-speed energy/tick scheduler (each NPC action committing its own
+  atomic tx) until the player is ready to act again."
+  [game-state player-command]
+  (if (not= :running (:engine/status game-state))
+    game-state
+    (let [state-at-player (advance-npcs-until-player (assoc game-state :engine/events []))
+          st (world-store state-at-player)
+          actors (living-level-actors st (:engine/active-level state-at-player))
+          sched-res (or (sched/next-ready-actor actors)
+                        {:actor-id (:engine/player-id state-at-player)
+                         :ticks-elapsed 0
+                         :energy-updates {}})
+          after-player (commit-actor-action state-at-player
+                                            (:engine/player-id state-at-player)
+                                            player-command
+                                            sched-res
+                                            nil)
+          after-transition
+          (let [st-after (world-store after-player)
+                cur-level-id (:engine/active-level after-player)
+                cur-level-ent (store/entity st-after (level-entity-id cur-level-id))
+                cur-depth (or (:level/depth cur-level-ent) 1)
+                p-cmd-type (:command/type player-command)
+                tile-type (:tile/type (fg-map/tile-at (live-level-map st-after cur-level-id)
+                                                      (:fairground/pos (store/entity st-after (:engine/player-id after-player)))))]
+            (cond
+              (and (= :descend p-cmd-type) (= :stairs-down tile-type))
+              (let [next-depth (inc cur-depth)
+                    target-id (depth->level-id next-depth)]
+                (if-let [existing (store/entity st-after (level-entity-id target-id))]
+                  (enter-level after-player target-id (:level/spawn-pos existing))
+                  (let [rng-tr (rng/begin-turn (:engine/rng after-player)
+                                               {:game-version (:engine/version after-player)
+                                                :content-hash (:engine/content-hash after-player)})
+                        cfg (assoc (:engine/level-config after-player) :level-id target-id)
+                        [raw-map meta-info r1] (fg-map/generate-rooms-dungeon rng-tr cfg)
+                        spawn-pos (:spawn-pos meta-info)
+                        ;; Place stairs-up at the new level's spawn-pos
+                        new-map (assoc-in raw-map [:level/tiles spawn-pos] fg-map/stairs-up-tile)
+                        [npcs r2] (spawn-npcs r1 (:engine/content after-player) target-id new-map #{spawn-pos})
+                        occ (into #{spawn-pos} (map :fairground/pos npcs))
+                        [items r3] (spawn-items r2 (:engine/content after-player) target-id new-map occ (:engine/appearance-map after-player))
+                        new-level-ent {:fairground/id (level-entity-id target-id)
+                                       :fairground/kind :level
+                                       :fairground/level-id target-id
+                                       :level/depth next-depth
+                                       :level/spawn-pos spawn-pos
+                                       :level/stairs-down-pos (:stairs-down-pos meta-info)
+                                       :fairground/level-map new-map
+                                       :level/last-active-tick (:engine/tick after-player)}
+                        player-id (:engine/player-id after-player)
+                        gen-tx (concat (ecs/upsert-entity-tx new-level-ent)
+                                       (mapcat ecs/upsert-entity-tx npcs)
+                                       (mapcat ecs/upsert-entity-tx items)
+                                       [[:add (level-entity-id cur-level-id) :level/last-active-tick (:engine/tick after-player)]
+                                        [:add player-id :fairground/level target-id]
+                                        [:add player-id :fairground/pos spawn-pos]
+                                        [:add player-id :fairground/memory {}]])
+                        next-tx (inc (:engine/tx after-player))
+                        w1 (store/transact st-after next-tx gen-tx)
+                        tb (store/put-store (:engine/backend after-player)
+                                            (:engine/world-store-id after-player)
+                                            w1)
+                        v1 (actor-view (assoc after-player :engine/backend tb :engine/active-level target-id) player-id)
+                        mem1 (fg-map/update-memory {} v1)
+                        w2 (store/transact st-after next-tx (conj (vec gen-tx) [:add player-id :fairground/memory mem1]))
+                        next-rng (rng/advance-seed r3 w2 next-tx)
+                        nb (store/put-store (:engine/backend after-player)
+                                            (:engine/world-store-id after-player)
+                                            w2)]
+                    (-> after-player
+                        (assoc :engine/backend nb
+                               :engine/rng next-rng
+                               :engine/tx next-tx
+                               :engine/active-level target-id)
+                        (update :engine/seed-history assoc next-tx (:current-seed next-rng))
+                        (update :engine/events conj {:event/type :level-entered
+                                                     :event/level target-id
+                                                     :event/depth next-depth
+                                                     :event/catchup-ticks 0})))))
+
+              (and (= :ascend p-cmd-type) (= :stairs-up tile-type) (> cur-depth 1))
+              (let [prev-depth (dec cur-depth)
+                    target-id (depth->level-id prev-depth)
+                    prev-ent (store/entity st-after (level-entity-id target-id))]
+                (enter-level after-player target-id (or (:level/stairs-down-pos prev-ent)
+                                                        (:level/spawn-pos prev-ent))))
+
+              :else
+              after-player))
+          after-npcs (advance-npcs-until-player after-transition)
+          next-turn (inc (:engine/turn game-state))]
+      (-> after-npcs
+          (assoc :engine/turn next-turn)
+          (update :engine/tx-at-turn assoc next-turn (:engine/tx after-npcs))
+          (update :engine/command-log conj (dissoc player-command :command/actor))))))
+
 (defn view-model
   "Builds a strict zero-leak pure-data view model for OutputPort/render!."
   [game-state]
   (let [player-id (:engine/player-id game-state)
         st (world-store game-state)
-        player (store/entity st player-id)]
+        player (store/entity st player-id)
+        level-id (:engine/active-level game-state)
+        level-ent (store/entity st (level-entity-id level-id))]
     {:turn (:engine/turn game-state)
      :tx (:engine/tx game-state)
      :tick (:engine/tick game-state)
+     :level level-id
+     :depth (or (:level/depth level-ent) 1)
      :status (:engine/status game-state)
      :seed (get-in game-state [:engine/rng :current-seed])
      :player (perception/project-entity player player)

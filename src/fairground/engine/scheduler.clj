@@ -13,6 +13,11 @@
   {:move 1000
    :attack 1000
    :wait 1000
+   :pickup 500
+   :drop 500
+   :use 800
+   :descend 1000
+   :ascend 1000
    :quit 0})
 
 (defn action-cost

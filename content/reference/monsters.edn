@@ -1,0 +1,24 @@
+{:npcs [{:fairground/name "Cave Rat"
+         :fairground/hp 5
+         :fairground/max-hp 5
+         :fairground/attack 2
+         :fairground/speed 110
+         :fairground/vision-radius 5}
+        {:fairground/name "Goblin Scout"
+         :fairground/hp 9
+         :fairground/max-hp 9
+         :fairground/attack 3
+         :fairground/speed 100
+         :fairground/vision-radius 6}
+        {:fairground/name "Quickling"
+         :fairground/hp 6
+         :fairground/max-hp 6
+         :fairground/attack 2
+         :fairground/speed 180
+         :fairground/vision-radius 6}
+        {:fairground/name "Orc Warrior"
+         :fairground/hp 14
+         :fairground/max-hp 14
+         :fairground/attack 4
+         :fairground/speed 90
+         :fairground/vision-radius 5}]}

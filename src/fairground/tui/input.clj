@@ -1,0 +1,84 @@
+(ns fairground.tui.input
+  "Client-composed atomic command parser and InputPort for the in-process TUI."
+  (:require [clojure.string :as str]
+            [fairground.engine.core :as engine]
+            [fairground.engine.ports :as ports])
+  (:import [java.io BufferedReader]))
+
+(def ^:private move-keys
+  {"h" :west
+   "a" :west
+   "j" :south
+   "s" :south
+   "k" :north
+   "w" :north
+   "l" :east
+   "d" :east
+   "y" :nw
+   "u" :ne
+   "b" :sw
+   "n" :se})
+
+(defn- parse-indexed-item-id
+  [s prefix inventory]
+  (let [suffix (subs s (count prefix))]
+    (if (str/blank? suffix)
+      (:fairground/id (first inventory))
+      (try
+        (let [idx (dec (Integer/parseInt suffix))]
+          (when (and (<= 0 idx) (< idx (count inventory)))
+            (:fairground/id (nth inventory idx))))
+        (catch NumberFormatException _
+          nil)))))
+
+(defn parse-input
+  "Parses a TUI input line into a client-composed atomic engine command
+  (or {:tui/action :save} for host-level save)."
+  [raw-line view-model]
+  (let [trimmed (str/trim (or raw-line ""))
+        inventory (:inventory view-model)]
+    (cond
+      (str/blank? trimmed) nil
+      (= trimmed "S") {:tui/action :save}
+      (= trimmed "q") {:command/type :quit}
+      (or (= trimmed ".") (= trimmed "wait")) {:command/type :wait}
+      (or (= trimmed "g") (= trimmed ",")) {:command/type :pickup}
+      (= trimmed ">") {:command/type :descend}
+      (= trimmed "<") {:command/type :ascend}
+      (contains? move-keys trimmed) {:command/type :move :command/dir (get move-keys trimmed)}
+      (str/starts-with? trimmed "e") {:command/type :use
+                                      :command/item-id (parse-indexed-item-id trimmed "e" inventory)}
+      (str/starts-with? trimmed "x") {:command/type :drop
+                                      :command/item-id (parse-indexed-item-id trimmed "x" inventory)}
+      :else nil)))
+
+(defn terminal-input
+  "Creates an InputPort reading line-oriented commands from reader (defaults to *in*).
+  Handles host-level :save directly via save-port without touching the engine."
+  [{:keys [reader out save-port save-id] :or {save-id :quicksave}}]
+  (let [rdr (or reader (BufferedReader. *in*))]
+    (reify ports/InputPort
+      (next-command [_ game-state]
+        (let [vm (engine/view-model game-state)]
+          (loop []
+            (binding [*out* (or out *out*)]
+              (print "> ")
+              (flush))
+            (if-let [line (.readLine ^BufferedReader rdr)]
+              (let [parsed (parse-input line vm)]
+                (cond
+                  (nil? parsed)
+                  (recur)
+
+                  (= :save (:tui/action parsed))
+                  (do
+                    (when save-port
+                      (ports/save-game! save-port save-id (engine/export-replay game-state))
+                      (binding [*out* (or out *out*)]
+                        (println (str "Saved game to slot " (name save-id) "."))
+                        (flush)))
+                    (recur))
+
+                  :else
+                  parsed))
+              nil)))))))

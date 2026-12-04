@@ -25,6 +25,11 @@
    :tile/walkable? true
    :tile/opaque? false})
 
+(def stairs-up-tile
+  {:tile/type :stairs-up
+   :tile/walkable? true
+   :tile/opaque? false})
+
 (def unknown-tile
   {:tile/type :unknown
    :tile/walkable? false

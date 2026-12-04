@@ -1,0 +1,16 @@
+{:appearances ["bubbling ruby potion"
+               "murky emerald potion"
+               "shimmering amber potion"
+               "cloudy violet potion"]
+ :items [{:item/true-kind :potion/healing
+          :item/true-name "potion of healing"
+          :item/buc :uncursed
+          :item/effects [[:heal {:min 6 :max 12}]]}
+         {:item/true-kind :potion/healing
+          :item/true-name "potion of healing"
+          :item/buc :blessed
+          :item/effects [[:heal {:min 10 :max 16}]]}
+         {:item/true-kind :potion/poison
+          :item/true-name "potion of poison"
+          :item/buc :cursed
+          :item/effects [[:damage {:min 3 :max 6}]]}]}

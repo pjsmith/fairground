@@ -6,4 +6,5 @@
 .eastwood
 target/
 classes/
+saves/
 .DS_Store
