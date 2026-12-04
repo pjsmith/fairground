@@ -116,14 +116,15 @@
                   0
                   (or (:fairground/vision-radius observer) 6))
          memory (or (:fairground/memory observer) {})
-         transforms (concat [(fg-map/visibility-transform pos radius)
-                             (fg-map/memory-transform memory)
-                             (fg-map/entity-overlay-transform level-entities)]
-                            extra-transforms)
+         transforms (cond-> [(fg-map/visibility-transform pos radius)]
+                      (seq memory) (conj (fg-map/memory-transform memory))
+                      (seq level-entities) (conj (fg-map/entity-overlay-transform level-entities))
+                      (seq extra-transforms) (into extra-transforms))
          composed (fg-map/compose-map live-map transforms)]
      (update composed :level/tiles
              (fn [tiles]
-               (reduce-kv (fn [acc p tile]
-                            (assoc acc p (sanitize-tile observer tile)))
-                          {}
-                          tiles))))))
+               (persistent!
+                (reduce-kv (fn [acc p tile]
+                             (assoc! acc p (sanitize-tile observer tile)))
+                           (transient {})
+                           tiles)))))))

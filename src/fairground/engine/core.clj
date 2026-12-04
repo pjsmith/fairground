@@ -254,24 +254,25 @@
                     [:add (level-entity-id level-id) :level/last-active-tick new-tick]]
                    [])
         staged-tx (vec (concat clock-tx energy-tx (:tx-data res)))
-        ;; Update player's remembered tiles if the player acted and is still alive
-        staged-world (store/transact st next-tx staged-tx)
+        ;; Only recompute player's remembered tiles when the player actually moved
         player-id (:engine/player-id game-state)
-        player-after (store/entity staged-world player-id)
-        mem-tx (if (and (= actor-id player-id)
-                        player-after
-                        (:fairground/alive? player-after))
-                 (let [temp-backend (store/put-store (:engine/backend game-state)
-                                                     (:engine/world-store-id game-state)
-                                                     staged-world)
-                       p-view (actor-view (assoc game-state :engine/backend temp-backend) player-id)
-                       new-mem (fg-map/update-memory (:fairground/memory player-after) p-view)]
-                   (if (not= new-mem (:fairground/memory player-after))
-                     [[:add player-id :fairground/memory new-mem]]
-                     []))
-                 [])
-        final-tx (into staged-tx mem-tx)
-        committed-world (store/transact st next-tx final-tx)
+        player-moved? (and (= actor-id player-id)
+                           (some #(= :move (:event/type %)) (:events res)))
+        committed-world
+        (if player-moved?
+          (let [staged-world (store/transact st next-tx staged-tx)
+                player-after (store/entity staged-world player-id)]
+            (if (and player-after (:fairground/alive? player-after))
+              (let [temp-backend (store/put-store (:engine/backend game-state)
+                                                  (:engine/world-store-id game-state)
+                                                  staged-world)
+                    p-view (actor-view (assoc game-state :engine/backend temp-backend) player-id)
+                    new-mem (fg-map/update-memory (:fairground/memory player-after) p-view)]
+                (if (not= new-mem (:fairground/memory player-after))
+                  (store/transact st next-tx (conj staged-tx [:add player-id :fairground/memory new-mem]))
+                  staged-world))
+              staged-world))
+          (store/transact st next-tx staged-tx))
         next-rng (rng/advance-seed (:rng res) committed-world next-tx)
         next-backend (store/put-store (:engine/backend game-state)
                                       (:engine/world-store-id game-state)

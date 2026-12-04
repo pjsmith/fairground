@@ -187,26 +187,64 @@
             (recur nx ny err2 pts)))))))
 
 (defn line-of-sight?
-  "Returns true if there is an unobstructed line of sight from origin to target."
-  [game-map origin target]
-  (let [pts (bresenham-line origin target)
-        intermediate (subvec pts 1 (max 1 (dec (count pts))))]
-    (not-any? #(opaque? game-map %) intermediate)))
+  "Returns true if there is an unobstructed line of sight from origin to target.
+  Checks opacity inline without allocating intermediate coordinate vectors."
+  [game-map [x0 y0] [x1 y1]]
+  (let [x0 (long x0)
+        y0 (long y0)
+        x1 (long x1)
+        y1 (long y1)
+        dx (Math/abs (- x1 x0))
+        dy (- (Math/abs (- y1 y0)))
+        sx (if (< x0 x1) 1 -1)
+        sy (if (< y0 y1) 1 -1)
+        tiles (:level/tiles game-map)]
+    (if (and (= x0 x1) (= y0 y1))
+      true
+      (loop [x x0
+             y y0
+             err (+ dx dy)]
+        (let [e2 (* 2 err)
+              nx (if (>= e2 dy) (+ x sx) x)
+              err1 (if (>= e2 dy) (+ err dy) err)
+              ny (if (<= e2 dx) (+ y sy) y)
+              err2 (if (<= e2 dx) (+ err1 dx) err1)]
+          (if (and (= nx x1) (= ny y1))
+            true
+            (let [tile (get tiles [nx ny])]
+              (if (or (nil? tile) (:tile/opaque? tile))
+                false
+                (recur nx ny err2)))))))))
 
 (defn visible-positions
   "Computes the set of [x y] positions visible from origin within radius."
   [game-map [ox oy :as origin] radius]
-  (let [r2 (* radius radius)]
-    (into #{}
-          (for [x (range (- ox radius) (inc (+ ox radius)))
-                y (range (- oy radius) (inc (+ oy radius)))
-                :let [pos [x y]
-                      dx (- x ox)
-                      dy (- y oy)]
-                :when (and (in-bounds? game-map pos)
-                           (<= (+ (* dx dx) (* dy dy)) r2)
-                           (line-of-sight? game-map origin pos))]
-            pos))))
+  (let [ox (long ox)
+        oy (long oy)
+        r (long radius)
+        r2 (* r r)
+        w (long (:level/width game-map))
+        h (long (:level/height game-map))
+        min-x (max 0 (- ox r))
+        max-x (min (dec w) (+ ox r))
+        min-y (max 0 (- oy r))
+        max-y (min (dec h) (+ oy r))]
+    (loop [x min-x
+           acc (transient #{})]
+      (if (> x max-x)
+        (persistent! acc)
+        (let [dx (- x ox)
+              dx2 (* dx dx)
+              acc' (loop [y min-y
+                          inner acc]
+                     (if (> y max-y)
+                       inner
+                       (let [dy (- y oy)]
+                         (if (and (<= (+ dx2 (* dy dy)) r2)
+                                  (line-of-sight? game-map origin [x y]))
+                           (recur (inc y) (conj! inner [x y]))
+                           (recur (inc y) inner)))))]
+          (recur (inc x) acc'))))))
 
 (defn compose-map
   "Applies a sequence of map transforms to base-map in order.
@@ -225,45 +263,52 @@
     (let [vis (visible-positions game-map origin radius)]
       (update game-map :level/tiles
               (fn [tiles]
-                (reduce-kv (fn [acc pos tile]
-                             (if (contains? vis pos)
-                               (assoc acc pos (assoc tile :tile/visibility :visible))
-                               (assoc acc pos unknown-tile)))
-                           {}
-                           tiles))))))
+                (persistent!
+                 (reduce-kv (fn [acc pos tile]
+                              (if (contains? vis pos)
+                                (assoc! acc pos (assoc tile :tile/visibility :visible))
+                                (assoc! acc pos unknown-tile)))
+                            (transient {})
+                            tiles)))))))
 
 (defn memory-transform
   "Returns a compositing transform that overlays remembered tiles (map of {[x y] tile})
   onto currently hidden tiles, marking them :remembered while preserving live :visible tiles."
   [remembered-tiles]
-  (fn [game-map]
-    (update game-map :level/tiles
-            (fn [tiles]
-              (reduce-kv (fn [acc pos tile]
-                           (if (and (= :hidden (:tile/visibility tile))
-                                    (contains? remembered-tiles pos))
-                             (assoc acc pos (assoc (get remembered-tiles pos)
-                                                   :tile/visibility :remembered))
-                             (assoc acc pos tile)))
-                         {}
-                         tiles)))))
+  (if (empty? remembered-tiles)
+    identity
+    (fn [game-map]
+      (update game-map :level/tiles
+              (fn [tiles]
+                (persistent!
+                 (reduce-kv (fn [acc pos tile]
+                              (if (and (= :hidden (:tile/visibility tile))
+                                       (contains? remembered-tiles pos))
+                                (assoc! acc pos (assoc (get remembered-tiles pos)
+                                                       :tile/visibility :remembered))
+                                (assoc! acc pos tile)))
+                            (transient {})
+                            tiles)))))))
 
 (defn entity-overlay-transform
   "Returns a compositing transform that attaches entities to their tile positions
   when the tile is currently visible (or when visibility has not been filtered)."
   [entities]
-  (let [by-pos (group-by :fairground/pos entities)]
-    (fn [game-map]
-      (update game-map :level/tiles
-              (fn [tiles]
-                (reduce-kv (fn [acc pos tile]
-                             (let [vis (:tile/visibility tile :visible)
-                                   ents (get by-pos pos)]
-                               (if (and (seq ents) (= vis :visible))
-                                 (assoc acc pos (assoc tile :tile/entities ents))
-                                 (assoc acc pos tile))))
-                           {}
-                           tiles))))))
+  (if (empty? entities)
+    identity
+    (let [by-pos (group-by :fairground/pos entities)]
+      (fn [game-map]
+        (update game-map :level/tiles
+                (fn [tiles]
+                  (persistent!
+                   (reduce-kv (fn [acc pos ents]
+                                (if-let [tile (get tiles pos)]
+                                  (if (= :visible (:tile/visibility tile :visible))
+                                    (assoc! acc pos (assoc tile :tile/entities ents))
+                                    acc)
+                                  acc))
+                              (transient tiles)
+                              by-pos))))))))
 
 (defn tile-remap-transform
   "Returns a compositing transform that maps f over every [pos tile] pair.
@@ -272,20 +317,22 @@
   (fn [game-map]
     (update game-map :level/tiles
             (fn [tiles]
-              (reduce-kv (fn [acc pos tile]
-                           (assoc acc pos (f pos tile)))
-                         {}
-                         tiles)))))
+              (persistent!
+               (reduce-kv (fn [acc pos tile]
+                            (assoc! acc pos (f pos tile)))
+                          (transient {})
+                          tiles))))))
 
 (defn update-memory
   "Merges currently visible tiles from a composited map into an actor's memory map."
   [memory composited-map]
-  (reduce-kv (fn [acc pos tile]
-               (if (= :visible (:tile/visibility tile))
-                 (assoc acc pos (dissoc tile :tile/visibility :tile/entities))
-                 acc))
-             (or memory {})
-             (:level/tiles composited-map)))
+  (persistent!
+   (reduce-kv (fn [acc pos tile]
+                (if (= :visible (:tile/visibility tile))
+                  (assoc! acc pos (dissoc tile :tile/visibility :tile/entities))
+                  acc))
+              (transient (or memory {}))
+              (:level/tiles composited-map))))
 
 ;; --- Copy-on-Write Tile Entities ---
 

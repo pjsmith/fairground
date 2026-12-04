@@ -21,30 +21,76 @@
       (.append sb (format "%02x" (bit-and 0xff (aget bytes i)))))
     (.toString sb)))
 
+(defn- write-canonical!
+  [^StringBuilder sb x]
+  (cond
+    (nil? x) (.append sb "nil")
+
+    (map? x)
+    (let [entries (sort-by first
+                           (map (fn [[k v]]
+                                  [(let [ksb (StringBuilder.)]
+                                     (write-canonical! ksb k)
+                                     (.toString ksb))
+                                   v])
+                                x))]
+      (.append sb \{)
+      (loop [rem entries
+             first? true]
+        (when (seq rem)
+          (when-not first? (.append sb ", "))
+          (let [[kstr v] (first rem)]
+            (.append sb ^String kstr)
+            (.append sb \space)
+            (write-canonical! sb v))
+          (recur (rest rem) false)))
+      (.append sb \}))
+
+    (set? x)
+    (let [items (sort (map (fn [item]
+                             (let [isb (StringBuilder.)]
+                               (write-canonical! isb item)
+                               (.toString isb)))
+                           x))]
+      (.append sb "#{")
+      (loop [rem items
+             first? true]
+        (when (seq rem)
+          (when-not first? (.append sb \space))
+          (.append sb ^String (first rem))
+          (recur (rest rem) false)))
+      (.append sb \}))
+
+    (vector? x)
+    (do
+      (.append sb \[)
+      (let [n (count x)]
+        (dotimes [i n]
+          (when (pos? i) (.append sb \space))
+          (write-canonical! sb (nth x i))))
+      (.append sb \]))
+
+    (sequential? x)
+    (do
+      (.append sb \()
+      (loop [rem x
+             first? true]
+        (when (seq rem)
+          (when-not first? (.append sb \space))
+          (write-canonical! sb (first rem))
+          (recur (rest rem) false)))
+      (.append sb \)))
+
+    :else
+    (.append sb (pr-str x))))
+
 (defn canonical-str
   "Produces a deterministic EDN-like string for Clojure data, sorting map keys
   and set elements so hashes are independent of collection iteration order."
   [x]
-  (cond
-    (nil? x) "nil"
-    (map? x)
-    (let [entries (->> x
-                       (map (fn [[k v]] [(canonical-str k) (canonical-str v)]))
-                       (sort-by first))]
-      (str "{" (apply str (interpose ", " (map (fn [[k v]] (str k " " v)) entries))) "}"))
-
-    (set? x)
-    (let [items (->> x (map canonical-str) sort)]
-      (str "#{" (apply str (interpose " " items)) "}"))
-
-    (vector? x)
-    (str "[" (apply str (interpose " " (map canonical-str x))) "]")
-
-    (sequential? x)
-    (str "(" (apply str (interpose " " (map canonical-str x))) ")")
-
-    :else
-    (pr-str x)))
+  (let [sb (StringBuilder.)]
+    (write-canonical! sb x)
+    (.toString sb)))
 
 (defn- hex->long
   "Extracts a 64-bit signed long from the first 16 hex characters of a digest."
