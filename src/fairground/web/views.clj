@@ -226,6 +226,11 @@
                                    :hx-target "#dev-drawer"
                                    :hx-swap "innerHTML"}
             "Dev Tools"]
+           [:button.dev-tools-btn {:type "button"
+                                   :hx-get (join-origin api-origin "/dev/content/panel")
+                                   :hx-target "#dev-drawer"
+                                   :hx-swap "innerHTML"}
+            "Content Pack"]
            [:a.dev-tools-link {:href (join-origin api-origin "/dev")
                                :target "_blank"
                                :rel "noopener"}

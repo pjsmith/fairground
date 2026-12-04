@@ -480,3 +480,53 @@ button:hover {
   background: rgba(56, 189, 248, 0.16);
   outline: 1px solid var(--accent);
 }
+
+.dev-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.dev-tab {
+  background: #1e2430;
+  border-color: var(--border);
+  font-size: 0.82rem;
+}
+
+.dev-tab-active {
+  background: #3b0764;
+  border-color: #9333ea;
+  font-weight: 600;
+}
+
+.edn-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.edn-toggle-btn {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+  background: #1e293b;
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+.edn-compact {
+  word-break: break-word;
+}
+
+.edn-pretty {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-x: auto;
+  max-width: 100%;
+}

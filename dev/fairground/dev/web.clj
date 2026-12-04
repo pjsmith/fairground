@@ -3,6 +3,7 @@
   and TUI (:dev:tui) hosts."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.pprint :as pprint]
             [clojure.string :as str]
             [fairground.dev.logging :as dev-log]
             [fairground.dev.tools :as dev-tools]
@@ -71,6 +72,39 @@
   [[x y]]
   (str "dev-map-cell-" x "-" y))
 
+(defn- pretty-edn-str
+  [data]
+  (str/trim-newline (with-out-str (pprint/pprint data))))
+
+(defn- edn-toggle
+  "Renders an EDN value with a client-side Compact/Pretty toggle button."
+  [data]
+  [:div.edn-box {:data-edn-mode "compact"}
+   [:button.edn-toggle-btn {:type "button"
+                            :data-edn-toggle "true"
+                            :title "Toggle pretty-printed EDN"}
+    "Pretty"]
+   [:code.edn-compact (pr-str data)]
+   [:pre.edn-pretty {:hidden true} (pretty-edn-str data)]])
+
+(defn- dev-tabs
+  [active-tab]
+  [:nav.dev-tabs {:aria-label "Dev Tools Views"}
+   [:button {:type "button"
+             :class (if (= active-tab :world) "dev-tab dev-tab-active" "dev-tab")
+             :hx-get "/dev/panel"
+             :hx-target "#dev-tools-panel"
+             :hx-swap "outerHTML"}
+    "World Inspector"]
+   [:button {:type "button"
+             :class (if (= active-tab :content) "dev-tab dev-tab-active" "dev-tab")
+             :hx-get "/dev/content/panel"
+             :hx-target "#dev-tools-panel"
+             :hx-swap "outerHTML"}
+    "Content Pack"]
+   [:a.dev-tools-link {:href "/dev/content" :target "_blank" :rel "noopener"}
+    "Open /dev/content"]])
+
 (def ^:private dev-tools-js
   "if (!window.__fgDevToolsBound) {
      window.__fgDevToolsBound = true;
@@ -102,6 +136,19 @@
        }
      }, true);
      document.addEventListener('click', (e) => {
+       const ednBtn = e.target.closest('#dev-tools-panel [data-edn-toggle]');
+       if (ednBtn) {
+         const box = ednBtn.closest('.edn-box');
+         if (!box) return;
+         const isPretty = box.dataset.ednMode === 'pretty';
+         box.dataset.ednMode = isPretty ? 'compact' : 'pretty';
+         const compactEl = box.querySelector('.edn-compact');
+         const prettyEl = box.querySelector('.edn-pretty');
+         if (compactEl) compactEl.hidden = !isPretty;
+         if (prettyEl) prettyEl.hidden = isPretty;
+         ednBtn.textContent = isPretty ? 'Pretty' : 'Compact';
+         return;
+       }
        const idLink = e.target.closest('#dev-tools-panel .dev-id-link');
        if (idLink) {
          e.preventDefault();
@@ -230,6 +277,7 @@
         [:h2 "Fairground Dev Tools"]
         (when (:dev-tainted? meta)
           [:span.dev-badge "DEV TAINTED (Merkle-logged)"])
+        (dev-tabs :world)
         [:div.dev-actions
          [:button {:type "button"
                    :hx-post "/dev/command"
@@ -341,7 +389,7 @@
                       (str (:fairground/hp ent) "/" (:fairground/max-hp ent))
                       "-")]
                [:td (or (:fairground/speed ent) "-")]
-               [:td [:code (pr-str (dissoc ent :fairground/memory :fairground/id))]]]))]]]
+               [:td (edn-toggle (dissoc ent :fairground/memory :fairground/id))]]))]]]
 
        [:section.panel
         [:div.dev-log-header
@@ -359,9 +407,116 @@
               " "
               [:strong (str "[" (name level) "] " (name event))]
               " "
-              [:code (pr-str data)]])
+              (edn-toggle data)])
            [:li.muted "No log entries captured yet."])]]
        [:script (h/raw dev-tools-js)]]))))
+
+(defn dev-content-fragment
+  "Renders the Content Pack Browser inside #dev-tools-panel so it can be toggled
+  seamlessly alongside the game or opened standalone at /dev/content."
+  [game-state]
+  (let [content (or (:engine/content game-state) {})
+        c-hash (:engine/content-hash game-state)
+        npcs (or (:npcs content) [])
+        items (or (:items content) [])
+        pools (or (:appearance-pools content) {})]
+    (str
+     (h/html
+      [:section#dev-tools-panel.dev-panel
+       [:header.dev-header
+        [:h2 "Fairground Dev Tools"]
+        (dev-tabs :content)]
+
+       [:dl.stats.dev-meta
+        [:div.stat [:dt "Content Hash"] [:dd [:code (or c-hash "-")]]]
+        [:div.stat [:dt "NPCs"] [:dd (str (count npcs))]]
+        [:div.stat [:dt "Items"] [:dd (str (count items))]]
+        [:div.stat [:dt "Appearance Pools"] [:dd (str (count pools))]]]
+
+       [:div.dev-grid
+        [:section.panel
+         [:h3 "Player Defaults"]
+         (if-let [player-def (:player content)]
+           (edn-toggle player-def)
+           [:p.muted "(none)"])]
+
+        [:section.panel
+         [:h3 "Level Config"]
+         (if-let [lvl-cfg (:level-config content)]
+           (edn-toggle lvl-cfg)
+           [:p.muted "(default)"])]]
+
+       [:section.panel
+        [:h3 "Appearance Pools"]
+        (if (seq pools)
+          [:table.dev-table
+           [:thead [:tr [:th "Pool"] [:th "Appearances"]]]
+           [:tbody
+            (for [[pool-k vals] (sort-by (comp str key) pools)]
+              [:tr
+               [:td [:code (pr-str pool-k)]]
+               [:td (edn-toggle vals)]])]]
+          [:p.muted "No appearance pools defined."])]
+
+       [:section.panel
+        [:h3 "NPC Prototypes (" (count npcs) ")"]
+        (if (seq npcs)
+          [:table.dev-table
+           [:thead [:tr [:th "Name"] [:th "HP"] [:th "Atk"] [:th "Speed"] [:th "Vision"] [:th "EDN"]]]
+           [:tbody
+            (for [npc npcs]
+              [:tr
+               [:td (or (:fairground/name npc) "-")]
+               [:td (or (:fairground/hp npc) "-")]
+               [:td (or (:fairground/attack npc) "-")]
+               [:td (or (:fairground/speed npc) "-")]
+               [:td (or (:fairground/vision-radius npc) "-")]
+               [:td (edn-toggle npc)]])]]
+          [:p.muted "No NPC prototypes defined."])]
+
+       [:section.panel
+        [:h3 "Item Prototypes (" (count items) ")"]
+        (if (seq items)
+          [:table.dev-table
+           [:thead [:tr [:th "True Name"] [:th "Kind"] [:th "Appearance"] [:th "Effects"] [:th "EDN"]]]
+           [:tbody
+            (for [item items]
+              [:tr
+               [:td (or (:item/true-name item) "-")]
+               [:td [:code (pr-str (:item/true-kind item))]]
+               [:td (cond
+                      (:item/fixed-appearance item) (str "fixed: " (:item/fixed-appearance item))
+                      (:item/appearance-pool item) (str "pool: " (pr-str (:item/appearance-pool item)))
+                      :else "default")]
+               [:td [:code (pr-str (:item/effects item))]]
+               [:td (edn-toggle item)]])]]
+          [:p.muted "No item prototypes defined."])]
+
+       [:section.panel
+        [:h3 "Raw Merged Content EDN"]
+        (edn-toggle content)]
+
+       [:script (h/raw dev-tools-js)]]))))
+
+(defn dev-content-page
+  "Standalone semantic HTML5 Content Pack Browser page at /dev/content."
+  [game-state]
+  (str
+   "<!DOCTYPE html>\n"
+   (h/html
+    [:html {:lang "en"}
+     [:head
+      [:meta {:charset "utf-8"}]
+      [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
+      [:title "Fairground — Content Pack Browser"]
+      [:link {:rel "stylesheet" :href "/assets/style.css"}]
+      [:script {:src "https://cdn.jsdelivr.net/npm/htmx.org@4/dist/htmx.min.js" :defer true}]]
+     [:body
+      [:main.app-shell
+       [:header.app-title
+        [:h1 "Fairground Content Pack Browser"]
+        [:p.subtitle "Inspect Loaded EDN Prototypes, Appearance Pools & Raw Content"]]
+       (h/raw (dev-content-fragment game-state))]]])))
 
 (defn dev-page
   "Standalone semantic HTML5 Dev Tools page (used by /dev in Web and the embedded TUI dev server)."
@@ -401,6 +556,12 @@
 
       (and (= :get request-method) (= "/dev/panel" uri))
       (html-response 200 (dev-panel-fragment @game-atom {}))
+
+      (and (= :get request-method) (= "/dev/content" uri))
+      (html-response 200 (dev-content-page @game-atom))
+
+      (and (= :get request-method) (= "/dev/content/panel" uri))
+      (html-response 200 (dev-content-fragment @game-atom))
 
       (and (= :post request-method) (= "/dev/command" uri))
       (let [params (parse-form-body body)
