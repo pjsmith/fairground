@@ -79,7 +79,7 @@ body {
 }
 
 .notice-slot {
-  min-height: 2.4rem;
+  height: 2.75rem;
   margin-bottom: 0.75rem;
   display: flex;
   align-items: center;
@@ -92,6 +92,9 @@ body {
   padding: 0.5rem 0.75rem;
   margin: 0;
   width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-overlay {
