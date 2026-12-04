@@ -122,7 +122,7 @@
                   {:appearance appearance
                    :true-kind true-kind
                    :true-name (or (:item/true-name sample) (name true-kind))
-                   :buc (or (:item/buc sample) :varies)
+                   :fixed? (boolean (:item/fixed-appearance sample))
                    :effects (:item/effects sample)})))
          (sort-by :appearance)
          vec)))

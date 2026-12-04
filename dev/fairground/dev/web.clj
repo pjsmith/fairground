@@ -273,15 +273,15 @@
          [:h3 "Item Appearance Truth"]
          (if (seq appearance-truth)
            [:table.dev-table
-            [:thead [:tr [:th "Appearance"] [:th "True Name"] [:th "Kind"] [:th "B/U/C"]]]
+            [:thead [:tr [:th "Appearance"] [:th "True Name"] [:th "Kind"] [:th "Mode"]]]
             [:tbody
-             (for [{:keys [appearance true-name true-kind buc]} appearance-truth]
+             (for [{:keys [appearance true-name true-kind fixed?]} appearance-truth]
                [:tr
                 [:td appearance]
                 [:td true-name]
                 [:td [:code (pr-str true-kind)]]
-                [:td (name buc)]])]]
-           [:p.muted "No randomized item appearances in this run."])]]
+                [:td (if fixed? "fixed" "randomized")]])]]
+           [:p.muted "No item appearances in this run."])]]
 
        [:section.panel
         [:h3 "Edit Entity Property (Merkle-Chained :dev/set-attr)"]

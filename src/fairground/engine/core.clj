@@ -179,6 +179,16 @@
                          npc-def)]
           (recur (rest remaining) next-avail (conj npcs npc) r2))))))
 
+(defn- roll-instance-buc
+  "Deterministically rolls per-instance blessed/uncursed/cursed status (15% / 70% / 15%)."
+  [rng-state]
+  (let [[roll next-rng] (rng/next-int rng-state 100)]
+    [(cond
+       (< roll 15) :blessed
+       (< roll 85) :uncursed
+       :else :cursed)
+     next-rng]))
+
 (defn- spawn-items
   [rng-state content level-id level-map occupied-positions appearance-map]
   (let [item-defs (or (:items content) [])
@@ -200,39 +210,61 @@
               pos (nth avail idx)
               next-avail (into (subvec avail 0 idx) (subvec avail (inc idx)))
               [eid r2] (rng/next-uuid r1)
+              [rolled-buc r3] (if (:item/buc item-def)
+                                [(:item/buc item-def) r2]
+                                (roll-instance-buc r2))
               true-kind (:item/true-kind item-def)
-              unid-name (or (get appearance-map true-kind)
+              unid-name (or (:item/fixed-appearance item-def)
+                            (get appearance-map true-kind)
                             (:item/unidentified-name item-def)
                             "mysterious item")
               item (merge {:fairground/id eid
                            :fairground/kind :item
                            :fairground/level level-id
-                           :fairground/pos pos
-                           :item/buc :uncursed}
+                           :fairground/pos pos}
                           item-def
-                          {:item/unidentified-name unid-name})]
-          (recur (rest remaining) next-avail (conj items item) r2))))))
+                          {:item/buc rolled-buc
+                           :item/unidentified-name unid-name})]
+          (recur (rest remaining) next-avail (conj items item) r3))))))
 
 (defn- assign-appearances
-  "Deterministically maps each unique :item/true-kind to a randomized unidentified appearance
-  from (:appearances content) using the run RNG."
+  "Deterministically maps each unique :item/true-kind to either its :item/fixed-appearance
+  or a unique randomized appearance drawn from its :item/appearance-pool (or legacy :appearances)."
   [rng-state content]
-  (let [kinds (->> (:items content)
-                   (keep :item/true-kind)
-                   distinct
-                   (sort-by str)
-                   vec)
-        pool (vec (or (:appearances content) []))]
-    (loop [remaining kinds
-           avail pool
+  (let [items (or (:items content) [])
+        pools (cond-> (or (:appearance-pools content) {})
+                (seq (:appearances content))
+                (assoc :default (vec (:appearances content))))
+        ;; Group unique item kinds deterministically
+        kind-defs (->> items
+                       (filter :item/true-kind)
+                       (reduce (fn [acc item]
+                                 (let [k (:item/true-kind item)]
+                                   (if (contains? acc k)
+                                     acc
+                                     (assoc acc k item))))
+                               {})
+                       (sort-by (comp str key)))]
+    (loop [remaining kind-defs
+           avail-pools (reduce-kv (fn [acc k v] (assoc acc k (vec v))) {} pools)
            mapping {}
            cur-rng rng-state]
-      (if (or (empty? remaining) (empty? avail))
+      (if (empty? remaining)
         [mapping cur-rng]
-        (let [[idx r1] (rng/next-int cur-rng (count avail))
-              chosen (nth avail idx)
-              next-avail (into (subvec avail 0 idx) (subvec avail (inc idx)))]
-          (recur (rest remaining) next-avail (assoc mapping (first remaining) chosen) r1))))))
+        (let [[true-kind item-def] (first remaining)]
+          (if-let [fixed (:item/fixed-appearance item-def)]
+            (recur (rest remaining) avail-pools (assoc mapping true-kind fixed) cur-rng)
+            (let [pool-key (or (:item/appearance-pool item-def) :default)
+                  pool (get avail-pools pool-key [])]
+              (if (empty? pool)
+                (recur (rest remaining) avail-pools mapping cur-rng)
+                (let [[idx r1] (rng/next-int cur-rng (count pool))
+                      chosen (nth pool idx)
+                      next-pool (into (subvec pool 0 idx) (subvec pool (inc idx)))]
+                  (recur (rest remaining)
+                         (assoc avail-pools pool-key next-pool)
+                         (assoc mapping true-kind chosen)
+                         r1))))))))))
 
 (defn- depth->level-id
   [depth]

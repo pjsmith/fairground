@@ -1,16 +1,25 @@
-{:appearances ["bubbling ruby potion"
-               "murky emerald potion"
-               "shimmering amber potion"
-               "cloudy violet potion"]
+{:appearance-pools
+ {:potions ["bubbling ruby potion"
+            "murky emerald potion"
+            "shimmering amber potion"
+            "cloudy violet potion"
+            "fizzy indigo potion"
+            "milky silver potion"
+            "glowing crimson potion"
+            "oily obsidian potion"]}
  :items [{:item/true-kind :potion/healing
           :item/true-name "potion of healing"
-          :item/buc :uncursed
+          :item/appearance-pool :potions
           :item/effects [[:heal {:min 6 :max 12}]]}
          {:item/true-kind :potion/healing
           :item/true-name "potion of healing"
-          :item/buc :blessed
-          :item/effects [[:heal {:min 10 :max 16}]]}
+          :item/appearance-pool :potions
+          :item/effects [[:heal {:min 6 :max 12}]]}
          {:item/true-kind :potion/poison
           :item/true-name "potion of poison"
-          :item/buc :cursed
-          :item/effects [[:damage {:min 3 :max 6}]]}]}
+          :item/appearance-pool :potions
+          :item/effects [[:damage {:min 3 :max 6}]]}
+         {:item/true-kind :potion/water
+          :item/true-name "potion of water"
+          :item/fixed-appearance "watery potion"
+          :item/effects []}]}
