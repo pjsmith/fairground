@@ -1,0 +1,15 @@
+.git
+.github
+.cpcache
+.clj-kondo
+.lsp
+.eastwood
+.DS_Store
+*~
+target
+classes
+saves
+test
+dev
+docs
+deploy
