@@ -71,10 +71,17 @@
           state-resp (api-only {:request-method :get :uri "/game/state"})]
       (is (= 204 (:status preflight)))
       (is (= "https://client.example.com" (get-in preflight [:headers "Access-Control-Allow-Origin"])))
+      (is (= "HX-Trigger" (get-in preflight [:headers "Access-Control-Expose-Headers"])))
+      (is (str/includes? (get-in preflight [:headers "Access-Control-Allow-Headers"]) "HX-Trigger"))
       (is (= 404 (:status index-resp)))
       (is (= 404 (:status css-resp)))
       (is (= 200 (:status state-resp)))
-      (is (= "https://client.example.com" (get-in state-resp [:headers "Access-Control-Allow-Origin"]))))
+      (is (= "https://client.example.com" (get-in state-resp [:headers "Access-Control-Allow-Origin"])))
+      (let [health-resp (api-only {:request-method :get :uri "/health"})]
+        (is (= 200 (:status health-resp)))
+        (is (= "ok" (:body health-resp)))
+        (is (= "no-store" (get-in health-resp [:headers "Cache-Control"])))
+        (is (= "https://client.example.com" (get-in health-resp [:headers "Access-Control-Allow-Origin"])))))
 
     ;; Verify asset-origin and api-origin prefixing in rendered HTML
     (let [c-port (srv-content/dir-content "content/reference")
@@ -117,4 +124,19 @@
       (is (false? (:serve-assets? opts)))
       (is (= "https://ui.example.com" (:cors-origin opts)))
       (is (= "https://cdn.example.com" (:asset-origin opts)))
-      (is (= "https://api.example.com" (:api-origin opts))))))
+      (is (= "https://api.example.com" (:api-origin opts)))))
+  (testing "parse-cli-args falls back to environment variables and lets CLI flags override"
+    (let [fake-env {"FAIRGROUND_HOST" "0.0.0.0"
+                    "PORT" "8081"
+                    "FAIRGROUND_SERVE_ASSETS" "false"
+                    "FAIRGROUND_API_ORIGIN" "https://api.example.com"
+                    "FAIRGROUND_CORS_ORIGIN" "https://ui.example.com"}
+          from-env (web-core/parse-cli-args [] fake-env)
+          overridden (web-core/parse-cli-args ["--port" "9090" "--serve-assets" "true"] fake-env)]
+      (is (= "0.0.0.0" (:host from-env)))
+      (is (= 8081 (:port from-env)))
+      (is (false? (:serve-assets? from-env)))
+      (is (= "https://api.example.com" (:api-origin from-env)))
+      (is (= "https://ui.example.com" (:cors-origin from-env)))
+      (is (= 9090 (:port overridden)))
+      (is (true? (:serve-assets? overridden))))))
