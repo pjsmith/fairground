@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="htmx-config" content='{"mode": "cors"}' />
+    <title>Fairground — Roguelike Engine</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="https://cdn.jsdelivr.net/npm/htmx.org@4/dist/htmx.min.js" defer></script>
+    <script src="/assets/game.js" defer></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-title">
+        <h1>Fairground</h1>
+        <p class="subtitle">Deterministic Roguelike Engine · HTMX 4 Reference Client</p>
+      </header>
+      <section
+        id="game-viewport"
+        data-api-origin="https://api.fgr.lab.petersmith.dev"
+        hx-get="https://api.fgr.lab.petersmith.dev/game/state"
+        hx-trigger="load"
+        hx-swap="outerHTML"
+      >
+        <section class="panel">
+          <p class="muted" role="status" aria-live="polite">
+            Waking dungeon server at <code>api.fgr.lab.petersmith.dev</code>…
+          </p>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

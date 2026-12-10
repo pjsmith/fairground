@@ -1,0 +1,14 @@
+{
+  "name": "fairground-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync-assets": "node scripts/sync-assets.mjs",
+    "build": "npm run sync-assets",
+    "dev": "npm run sync-assets && cf dev",
+    "deploy": "npm run sync-assets && cf deploy"
+  },
+  "devDependencies": {
+    "cf": "latest"
+  }
+}
