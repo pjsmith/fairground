@@ -1,0 +1,16 @@
+{
+  "name": "fairground-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "latest"
+  },
+  "devDependencies": {
+    "cf": "latest",
+    "typescript": "^5.8.0"
+  }
+}

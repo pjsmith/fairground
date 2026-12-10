@@ -9,3 +9,6 @@ target/
 classes/
 saves/
 .DS_Store
+node_modules/
+.cloudflare/
+deploy/web/public/assets/
