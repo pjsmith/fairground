@@ -59,7 +59,8 @@
     {}
     {"Access-Control-Allow-Origin" cors-origin
      "Access-Control-Allow-Methods" "GET, POST, OPTIONS"
-     "Access-Control-Allow-Headers" "Content-Type, HX-Request, HX-Target, HX-Current-URL"}))
+     "Access-Control-Allow-Headers" "Content-Type, HX-Request, HX-Target, HX-Current-URL, HX-Trigger, HX-Trigger-Name, HX-Boosted, HX-Prompt"
+     "Access-Control-Expose-Headers" "HX-Trigger"}))
 
 (defn- html-response
   ([status body cors-origin]
@@ -125,6 +126,13 @@
          {:status 204
           :headers (cors-headers cors-origin)
           :body ""}
+
+         (and (= :get request-method) (= "/health" uri))
+         {:status 200
+          :headers (merge {"Content-Type" "text/plain; charset=utf-8"
+                           "Cache-Control" "no-store"}
+                          (cors-headers cors-origin))
+          :body "ok"}
 
          (and (= :get request-method) (= "/" uri))
          (if serve-assets?
