@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-  # Uncomment when ready to also run automatically on pushes to main:
-  # push:
-  #   branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
