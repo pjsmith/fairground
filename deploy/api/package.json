@@ -10,7 +10,9 @@
     "@cloudflare/containers": "latest"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
     "cf": "latest",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "vite": "latest"
   }
 }
