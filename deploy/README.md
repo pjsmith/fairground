@@ -17,6 +17,12 @@ Both hostnames are configured as **Workers Custom Domains**, so Cloudflare autom
 
 ## Deploy
 
+### Option 1: GitHub Actions (Recommended)
+
+Add your Cloudflare API token as a GitHub Actions repository secret named `CLOUDFLARE_API_TOKEN` (Settings → Secrets and variables → Actions). The `.github/workflows/deploy.yml` workflow builds and dry-runs on PRs, and deploys both Workers automatically on pushes to `main` or manual `workflow_dispatch` runs.
+
+### Option 2: Local CLI
+
 1. **Deploy the API Container Worker first:**
 
    ```sh
