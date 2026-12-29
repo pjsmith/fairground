@@ -22,6 +22,7 @@ export default defineConfig({
     },
     env: {
       FAIRGROUND_API: bindings.durableObject({
+        worker: "fairground-api",
         exportName: "FairgroundContainer",
       }),
     },
