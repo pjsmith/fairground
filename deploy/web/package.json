@@ -6,7 +6,7 @@
     "sync-assets": "node scripts/sync-assets.mjs",
     "build": "npm run sync-assets",
     "dev": "npm run sync-assets && cf dev",
-    "deploy": "npm run sync-assets && cf deploy"
+    "deploy": "npm run sync-assets && cf deploy ./public"
   },
   "devDependencies": {
     "cf": "latest"

@@ -1,0 +1,112 @@
+name: Deploy Cloudflare
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'build.clj'
+      - 'deps.edn'
+      - 'src/**'
+      - 'resources/**'
+      - 'content/**'
+      - 'deploy/**'
+      - '.github/workflows/deploy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'build.clj'
+      - 'deps.edn'
+      - 'src/**'
+      - 'resources/**'
+      - 'content/**'
+      - 'deploy/**'
+      - '.github/workflows/deploy.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & Deploy Cloudflare Workers
+    runs-on: ubuntu-latest
+    env:
+      CF_SEND_TELEMETRY: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install API Worker dependencies
+        working-directory: deploy/api
+        run: npm install --no-audit --no-fund
+
+      - name: Build API Container Worker
+        working-directory: deploy/api
+        run: npx cf build
+
+      - name: Dry-run API Container Worker deploy
+        working-directory: deploy/api
+        run: npx cf deploy --prebuilt --dry-run
+
+      - name: Install Web Worker dependencies
+        working-directory: deploy/web
+        run: npm install --no-audit --no-fund
+
+      - name: Sync static assets and dry-run Web Worker deploy
+        working-directory: deploy/web
+        run: |
+          npm run sync-assets
+          npx cf deploy ./public --dry-run
+
+      - name: Deploy API Container Worker
+        if: github.event_name != 'pull_request'
+        working-directory: deploy/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || 'f8f28807a623eb855e7e667040b8bece' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN secret is not configured in repository secrets."
+            exit 1
+          fi
+          npx cf deploy --prebuilt
+
+      - name: Deploy Web Worker
+        if: github.event_name != 'pull_request'
+        working-directory: deploy/web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || 'f8f28807a623eb855e7e667040b8bece' }}
+        run: npx cf deploy ./public
+
+      - name: Verify live endpoints
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "Checking https://api.fgr.lab.petersmith.dev/health ..."
+          for i in $(seq 1 12); do
+            if curl -fsS https://api.fgr.lab.petersmith.dev/health | grep -q '^ok$'; then
+              echo "API health check passed."
+              break
+            fi
+            if [ "$i" -eq 12 ]; then
+              echo "::error::API health check did not pass after 12 attempts."
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Checking https://fgr.lab.petersmith.dev ..."
+          curl -fsSI https://fgr.lab.petersmith.dev | head -n 5
